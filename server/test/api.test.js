@@ -78,6 +78,7 @@ test('a permitted demo actor can create a tenant-scoped claim and audit it atomi
   assert.equal(firstPage.statusCode,200);
   assert.equal(firstPage.json().items.length,1);
   assert.ok(firstPage.json().nextCursor);
+  assert.match(JSON.parse(Buffer.from(firstPage.json().nextCursor,'base64url').toString('utf8')).updatedAt,/\.\d{6}Z$/);
   const secondPage = await app.inject({ method:'GET',url:`/v1/claims?limit=1&cursor=${encodeURIComponent(firstPage.json().nextCursor)}`,headers:A });
   assert.equal(secondPage.statusCode,200);
   assert.equal(secondPage.json().items.length,1);
@@ -134,6 +135,52 @@ test('client CRUD is tenant-scoped, versioned, audited, and soft deletion is hid
   const missingKey=await app.inject({method:'POST',url:'/v1/clients',headers:A,payload:{displayName:'Synthetic missing key'}});
   assert.equal(missingKey.statusCode,400);
   assert.match(missingKey.json().detail,/Idempotency-Key/);
+});
+
+test('properties are tenant-scoped, searchable, cursor-paginated, and versioned', async () => {
+  const clientId='21111111-1111-4111-8111-111111111111';
+  const queryTerm=`Synthetic Property Cursor ${randomUUID()}`;
+  const create=async suffix=>app.inject({method:'POST',url:'/v1/properties',headers:withKey(A),payload:{clientId,addressLine1:`${queryTerm} ${suffix}`,city:'Orlando',region:'FL',postalCode:'32801'}});
+  const [older,newer]=await Promise.all([create('older'),create('newer')]);
+  assert.equal(older.statusCode,201,older.body);
+  assert.equal(newer.statusCode,201,newer.body);
+  assert.equal(older.json().version,1);
+  const query=`clientId=${clientId}&region=FL&status=active&q=${encodeURIComponent(queryTerm)}`;
+  const first=await app.inject({method:'GET',url:`/v1/properties?${query}&limit=1`,headers:A});
+  assert.equal(first.statusCode,200,first.body);
+  assert.equal(first.json().items.length,1);
+  assert.ok(first.json().nextCursor);
+  const cursorValue=JSON.parse(Buffer.from(first.json().nextCursor,'base64url').toString('utf8'));
+  assert.match(cursorValue.updatedAt,/\.\d{6}Z$/);
+  const second=await app.inject({method:'GET',url:`/v1/properties?${query}&limit=1&cursor=${encodeURIComponent(first.json().nextCursor)}`,headers:A});
+  assert.equal(second.statusCode,200,second.body);
+  assert.equal(second.json().items.length,1,JSON.stringify({cursor:first.json().nextCursor,page:second.json()}));
+  assert.notEqual(first.json().items[0].id,second.json().items[0].id);
+  const id=newer.json().id;
+  const detail=await app.inject({method:'GET',url:`/v1/properties/${id}`,headers:A});
+  assert.equal(detail.statusCode,200);
+  assert.equal(detail.headers.etag,'"1"');
+  const hidden=await app.inject({method:'GET',url:`/v1/properties/${id}`,headers:B});
+  assert.equal(hidden.statusCode,404);
+  const key=randomUUID();
+  const patchBody={region:'GA',status:'archived'};
+  const patchHeaders={...withKey(A,key),'if-match':'"1"','content-type':'application/merge-patch+json'};
+  const [archived,replayed]=await Promise.all([
+    app.inject({method:'PATCH',url:`/v1/properties/${id}`,headers:patchHeaders,payload:JSON.stringify(patchBody)}),
+    app.inject({method:'PATCH',url:`/v1/properties/${id}`,headers:patchHeaders,payload:JSON.stringify(patchBody)}),
+  ]);
+  assert.equal(archived.statusCode,200,archived.body);
+  assert.equal(replayed.statusCode,200,replayed.body);
+  assert.equal(archived.json().status,'archived');
+  assert.equal(archived.json().region,'GA');
+  assert.equal(archived.headers.etag,'"2"');
+  const stale=await app.inject({method:'PATCH',url:`/v1/properties/${id}`,headers:{...withKey(A),'if-match':'"1"'},payload:{city:'Stale City'}});
+  assert.equal(stale.statusCode,412);
+  const restore=await app.inject({method:'PATCH',url:`/v1/properties/${id}`,headers:{...withKey(A),'if-match':'"2"'},payload:{status:'active'}});
+  assert.equal(restore.statusCode,200);
+  assert.equal(restore.json().status,'active');
+  const activity=await app.inject({method:'GET',url:'/v1/activity?limit=100',headers:A});
+  assert.equal(activity.json().items.filter(event=>event.objectId===id&&event.eventType==='property.archived').length,1);
 });
 
 test('claim updates use optimistic version checks and audit successful changes', async () => {
@@ -204,6 +251,7 @@ test('task list filters, paginates, and enforces actor scope', async () => {
   assert.equal(first.statusCode,200,first.body);
   assert.equal(first.json().items.length,1);
   assert.ok(first.json().nextCursor);
+  assert.match(JSON.parse(Buffer.from(first.json().nextCursor,'base64url').toString('utf8')).updatedAt,/\.\d{6}Z$/);
   const second=await app.inject({method:'GET',url:`/v1/tasks?${query}&limit=1&cursor=${encodeURIComponent(first.json().nextCursor)}`,headers:A});
   assert.equal(second.statusCode,200,second.body);
   assert.equal(second.json().items.length,1);
