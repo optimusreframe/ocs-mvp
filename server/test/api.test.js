@@ -1,6 +1,10 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+import { parse as parseYaml } from 'yaml';
 import { buildApp } from '../app.js';
 import { Pool } from 'pg';
 import { assertLoopbackDatabaseUrl, localAppDatabaseUrl } from '../db/local-config.js';
@@ -13,6 +17,15 @@ const B = { 'x-ocs-demo-actor': 'adjuster-b' };
 const withKey=(headers,key=randomUUID())=>({...headers,'idempotency-key':key});
 const claimA = '61111111-1111-4111-8111-111111111111';
 const claimB = '61111111-1111-4111-8111-222222222222';
+const openApi=parseYaml(readFileSync(new URL('../../tasks/contracts/ocs-core-api-draft.yaml',import.meta.url),'utf8'));
+const contractAjv=new Ajv2020({strict:false,allErrors:true});
+addFormats(contractAjv);
+contractAjv.addSchema({$id:'urn:ocs:openapi',components:{schemas:openApi.components.schemas}});
+const assertOpenApiSchema=(name,value)=>{
+  const validate=contractAjv.getSchema(`urn:ocs:openapi#/components/schemas/${name}`);
+  assert.ok(validate,`OpenAPI schema ${name} is defined`);
+  assert.equal(validate(value),true,`${name} response violates OpenAPI schema: ${JSON.stringify(validate.errors)}`);
+};
 
 before(async () => {
   const { rows } = await pool.query('SELECT current_user AS role, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user');
@@ -22,6 +35,23 @@ before(async () => {
   await app.ready();
 });
 after(async () => { await app.close(); await pool.end(); });
+
+test('OpenAPI parses and gives each operation a unique ID', () => {
+  assert.equal(openApi.openapi,'3.1.0');
+  const operationIds=[];
+  for(const pathItem of Object.values(openApi.paths)){
+    for(const [method,operation] of Object.entries(pathItem)){
+      if(['get','post','put','patch','delete'].includes(method)){
+        assert.equal(typeof operation.operationId,'string');
+        operationIds.push(operation.operationId);
+      }
+    }
+  }
+  assert.equal(new Set(operationIds).size,operationIds.length);
+  assert.equal(openApi.paths['/claims/{claimId}/documents'].get.operationId,'listClaimDocumentMetadata');
+  assert.equal(openApi.paths['/claims/{claimId}/activity'].get.operationId,'listClaimActivity');
+  assert.equal(openApi.paths['/activity'].get.operationId,'listActivity');
+});
 
 test('health is local and protected routes require a fixed demo actor', async () => {
   const health = await app.inject({ method:'GET',url:'/healthz' });
@@ -93,6 +123,7 @@ test('a permitted demo actor can create a tenant-scoped claim and audit it atomi
 test('global audit summaries are admin-only and omit change payloads', async () => {
   const admin=await app.inject({method:'GET',url:'/v1/activity?limit=10',headers:A});
   assert.equal(admin.statusCode,200,admin.body);
+  assertOpenApiSchema('AuditPage',admin.json());
   assert.ok(admin.json().items.length>0);
   assert.ok(admin.json().items.some(event=>event.eventType==='claim.created'));
   for(const event of admin.json().items){
@@ -342,6 +373,7 @@ test('document metadata remains internal and workflow requirements fail closed',
   const docSuffix=randomUUID();
   const document = await app.inject({ method:'POST',url:`/v1/claims/${claimA}/documents`,headers:withKey(A),payload:{fileName:`synthetic-estimate-${docSuffix}.pdf`,mediaType:'application/pdf',documentType:'estimate',classification:'customer_shareable'} });
   assert.equal(document.statusCode,201);
+  assertOpenApiSchema('Document',document.json());
   assert.equal(document.json().status,'metadata_only');
   assert.equal(document.json().scanStatus,'not_uploaded');
   assert.equal(document.json().visibility,'internal');
@@ -351,6 +383,7 @@ test('document metadata remains internal and workflow requirements fail closed',
   assert.equal(second.statusCode,201,second.body);
   const firstPage = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/documents?limit=1`,headers:A });
   assert.equal(firstPage.statusCode,200,firstPage.body);
+  assertOpenApiSchema('DocumentPage',firstPage.json());
   assert.equal(firstPage.json().items.length,1);
   assert.ok(firstPage.json().nextCursor);
   const nextPage = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/documents?limit=1&cursor=${encodeURIComponent(firstPage.json().nextCursor)}`,headers:A });
@@ -362,6 +395,7 @@ test('document metadata remains internal and workflow requirements fail closed',
   assert.equal(filtered.json().items.length,1);
   const detail = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/documents/${document.json().id}`,headers:A });
   assert.equal(detail.statusCode,200,detail.body);
+  assertOpenApiSchema('Document',detail.json());
   assert.equal(detail.headers.etag,'"1-1"');
   for (const field of ['content','downloadUrl','url','storageKey']) assert.equal(Object.hasOwn(detail.json(),field),false);
   const adjusterRead = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/documents/${document.json().id}`,headers:{'x-ocs-demo-actor':'adjuster-a'} });
@@ -374,6 +408,7 @@ test('document metadata remains internal and workflow requirements fail closed',
   assert.equal(otherAgency.statusCode,404);
   const timelinePage = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/activity?limit=1`,headers:A });
   assert.equal(timelinePage.statusCode,200,timelinePage.body);
+  assertOpenApiSchema('ClaimActivityPage',timelinePage.json());
   assert.equal(timelinePage.json().items.length,1);
   assert.ok(timelinePage.json().nextCursor);
   assert.match(JSON.parse(Buffer.from(timelinePage.json().nextCursor,'base64url').toString('utf8')).occurredAt,/\.\d{6}Z$/);
