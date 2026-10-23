@@ -198,9 +198,37 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
     const outcome=await idempotentTx(request,'policy.create',201,async db=>{
       const exists=result((await db.query(`SELECT p.id FROM properties p JOIN clients c ON c.agency_id=p.agency_id AND c.id=p.client_id WHERE p.id=$1 AND p.client_id=$2 AND p.status='active' AND c.status='active'`,[request.body.propertyId,request.body.clientId])).rows);
       if(!exists) throw fail(404,'Property not found.');
-      const created=result((await db.query(`INSERT INTO policies(id,agency_id,client_id,property_id,carrier_name,policy_number,effective_date,expiration_date,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active') RETURNING id,client_id AS "clientId",property_id AS "propertyId",carrier_name AS "carrierName",effective_date AS "effectiveDate",expiration_date AS "expirationDate",status`,[id,request.actor.agencyId,request.body.clientId,request.body.propertyId,request.body.carrierName,request.body.policyNumber,request.body.effectiveDate,request.body.expirationDate??null])).rows);
+      const created=result((await db.query(`INSERT INTO policies(id,agency_id,client_id,property_id,carrier_name,policy_number,effective_date,expiration_date,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active') RETURNING id,client_id AS "clientId",property_id AS "propertyId",carrier_name AS "carrierName",effective_date AS "effectiveDate",expiration_date AS "expirationDate",status,version,created_at AS "createdAt",updated_at AS "updatedAt"`,[id,request.actor.agencyId,request.body.clientId,request.body.propertyId,request.body.carrierName,request.body.policyNumber,request.body.effectiveDate,request.body.expirationDate??null])).rows);
       await audit(db,request,'policy.created','policy',id); return created;
     }); return reply.code(outcome.status).send(outcome.body);
+  });
+  app.get('/v1/policies',{schema:{querystring:object({clientId:uuid,propertyId:uuid,status:{type:'string',enum:['active','archived']},q:{type:'string',maxLength:100},cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'clients.read')) return;
+    const cursor=decodeCursor(request,request.query.cursor,['updatedAt','id']);
+    if(cursor&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.updatedAt)||!Number.isFinite(Date.parse(cursor.updatedAt))||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor.id))) throw fail(400,'The cursor is invalid.');
+    return tx(request,async db=>{
+      const rows=(await db.query(`SELECT id,client_id AS "clientId",property_id AS "propertyId",carrier_name AS "carrierName",effective_date AS "effectiveDate",expiration_date AS "expirationDate",status,version,created_at AS "createdAt",to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAt" FROM policies WHERE status IN ('active','archived') AND ($1::uuid IS NULL OR client_id=$1) AND ($2::uuid IS NULL OR property_id=$2) AND ($3::text IS NULL OR status=$3) AND ($4::text IS NULL OR carrier_name ILIKE '%'||$4||'%') AND ($5::timestamptz IS NULL OR (updated_at,id)<($5::timestamptz,$6::uuid)) ORDER BY updated_at DESC,id DESC LIMIT $7`,[request.query.clientId??null,request.query.propertyId??null,request.query.status??null,request.query.q??null,cursor?.updatedAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const hasMore=rows.length>(request.query.limit??25);if(hasMore)rows.pop();
+      const last=rows.at(-1);return {items:rows,nextCursor:hasMore&&last?encodeCursor({updatedAt:last.updatedAt,id:last.id}):null};
+    });
+  });
+  app.get('/v1/policies/:policyId',{schema:{params:object({policyId:uuid},['policyId'])}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'clients.read')) return;
+    const policy=await tx(request,async db=>result((await db.query(`SELECT id,client_id AS "clientId",property_id AS "propertyId",carrier_name AS "carrierName",effective_date AS "effectiveDate",expiration_date AS "expirationDate",status,version,created_at AS "createdAt",updated_at AS "updatedAt" FROM policies WHERE id=$1 AND status<>'deleted'`,[request.params.policyId])).rows));
+    if(!policy)throw fail(404,'Policy not found.');
+    reply.header('etag',`"${policy.version}"`);return policy;
+  });
+  app.patch('/v1/policies/:policyId',{schema:{params:object({policyId:uuid},['policyId']),body:object({carrierName:{type:'string',minLength:1,maxLength:120},policyNumber:{type:'string',minLength:1,maxLength:100},effectiveDate:{type:'string',format:'date'},expirationDate:{anyOf:[{type:'string',format:'date'},{type:'null'}]},status:{type:'string',enum:['active','archived']}})}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'clients.write'))return;
+    const expected=Number(String(request.headers['if-match']??'').replaceAll('"',''));if(!Number.isInteger(expected))throw fail(400,'If-Match version required.');
+    const outcome=await idempotentTx(request,'policy.update',200,async db=>{
+      const current=result((await db.query("SELECT id,status,version FROM policies WHERE id=$1 AND status<>'deleted' FOR UPDATE",[request.params.policyId])).rows);
+      if(!current)throw fail(404,'Policy not found.');if(current.version!==expected)throw fail(412,'Policy changed; refresh and retry.');
+      const fields=request.body;if(!Object.keys(fields).length)throw fail(400,'At least one field is required.');
+      const updated=result((await db.query(`UPDATE policies SET carrier_name=COALESCE($3,carrier_name),policy_number=CASE WHEN $4::boolean THEN $5::text ELSE policy_number END,effective_date=COALESCE($6::date,effective_date),expiration_date=CASE WHEN $7::boolean THEN $8::date ELSE expiration_date END,status=COALESCE($9,status),version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING id,client_id AS "clientId",property_id AS "propertyId",carrier_name AS "carrierName",effective_date AS "effectiveDate",expiration_date AS "expirationDate",status,version,created_at AS "createdAt",updated_at AS "updatedAt"`,[request.params.policyId,expected,fields.carrierName??null,Object.hasOwn(fields,'policyNumber'),fields.policyNumber??null,fields.effectiveDate??null,Object.hasOwn(fields,'expirationDate'),fields.expirationDate??null,fields.status??null])).rows);
+      await audit(db,request,updated.status==='archived'&&current.status!=='archived'?'policy.archived':'policy.updated','policy',updated.id,{changedFields:Object.keys(fields),previousStatus:current.status,status:updated.status});return updated;
+    });
+    reply.header('etag',`"${outcome.body.version}"`);return reply.code(outcome.status).send(outcome.body);
   });
   app.get('/v1/claims', {
     schema: { querystring: object({ status: {type:'string',enum:['open','closed']}, q: {type:'string',maxLength:100}, cursor:{type:'string',maxLength:500}, limit: {type:'integer',minimum:1,maximum:100,default:25} }) }

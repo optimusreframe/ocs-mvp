@@ -92,11 +92,12 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 - [x] Implementar `GET /tasks` con filtros, cursor, scope por Admin/creador/asignado y un índice de paginación.
 - [x] Implementar `GET /tasks/{taskId}` con `ETag` y autorización de recurso por el mismo scope.
 - [x] Completar slice de properties: lista/búsqueda, lectura, PATCH versionado, archive/reactivate, auditoría, idempotencia y cursor preciso.
+- [x] Completar slice de policies: lista/lectura/edición versionada, archive/reactivate, constraint de fechas, auditoría minimizada e idempotencia; policy number solo se admite como write-only.
 - [ ] Aprobar retención/minimización de snapshots y agregar limpieza programada antes de usar datos reales.
 - [ ] Reemplazar actor por header de demostración con autenticación real solo después de aprobar ADR y diseño de sesión.
 - [ ] Revisar y aprobar ADR de arquitectura y modelo de datos antes de tratar este esquema como contrato.
 
-**Evidencia del spike:** `npm run db:up`, `npm run db:migrate` (incluidas 005/006), `npm run db:seed`, `npm run test:api` (11/11), `npm run test:domain` (15/15), `npm run build`, HTTP real en loopback para health/401/listados/ID cross-tenant/idempotencia. Pruebas de páginas temporales verifican conservar microsegundos en el cursor para no omitir filas. No se usaron servicios ni datos reales y no hubo publicación.
+**Evidencia del spike:** `npm run db:up`, `npm run db:migrate` (incluidas 005/006/007), `npm run db:seed`, `npm run test:api` (12/12), `npm run test:domain` (15/15), `npm run build`, HTTP real en loopback para health/401/listados/ID cross-tenant/idempotencia. Pruebas de páginas temporales verifican conservar microsegundos en el cursor; pruebas de policies verifican que el número no salga en respuestas ni valores de auditoría. No se usaron servicios ni datos reales y no hubo publicación.
 
 **Contratos y decisiones:** [`contracts/implementation-status.md`](./contracts/implementation-status.md) registra brechas del runtime vs. OpenAPI; [`adr/README.md`](./adr/README.md) indexa propuestas de arquitectura sin aprobación de producción.
 

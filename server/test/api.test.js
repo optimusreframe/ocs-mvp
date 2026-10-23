@@ -108,6 +108,7 @@ test('client CRUD is tenant-scoped, versioned, audited, and soft deletion is hid
   const policy=await app.inject({method:'POST',url:'/v1/policies',headers:withKey(A),payload:{clientId:id,propertyId:property.json().id,carrierName:'Synthetic Carrier',policyNumber:'TEST-ONLY-001',effectiveDate:'2026-01-01'}});
   assert.equal(policy.statusCode,201,policy.body);
   assert.equal(Object.hasOwn(policy.json(),'policyNumber'),false);
+  assert.equal(policy.json().version,1);
   const read=await app.inject({method:'GET',url:`/v1/clients/${id}`,headers:A});
   assert.equal(read.statusCode,200);
   assert.equal(read.headers.etag,'"1"');
@@ -181,6 +182,59 @@ test('properties are tenant-scoped, searchable, cursor-paginated, and versioned'
   assert.equal(restore.json().status,'active');
   const activity=await app.inject({method:'GET',url:'/v1/activity?limit=100',headers:A});
   assert.equal(activity.json().items.filter(event=>event.objectId===id&&event.eventType==='property.archived').length,1);
+});
+
+test('policies are tenant-scoped, cursor-paginated, versioned, and never return policy numbers', async () => {
+  const clientId='21111111-1111-4111-8111-111111111111';
+  const propertyId='31111111-1111-4111-8111-111111111111';
+  const carrier=`Synthetic Policy Carrier ${randomUUID()}`;
+  const create=async suffix=>app.inject({method:'POST',url:'/v1/policies',headers:withKey(A),payload:{clientId,propertyId,carrierName:`${carrier} ${suffix}`,policyNumber:`SECRET-${randomUUID()}`,effectiveDate:'2026-01-01',expirationDate:'2026-12-31'}});
+  const [older,newer]=await Promise.all([create('older'),create('newer')]);
+  assert.equal(older.statusCode,201,older.body);
+  assert.equal(newer.statusCode,201,newer.body);
+  assert.equal(older.json().version,1);
+  assert.equal(Object.hasOwn(older.json(),'policyNumber'),false);
+  const query=`clientId=${clientId}&propertyId=${propertyId}&status=active&q=${encodeURIComponent(carrier)}`;
+  const first=await app.inject({method:'GET',url:`/v1/policies?${query}&limit=1`,headers:A});
+  assert.equal(first.statusCode,200,first.body);
+  assert.equal(first.json().items.length,1);
+  assert.ok(first.json().nextCursor);
+  assert.equal(Object.hasOwn(first.json().items[0],'policyNumber'),false);
+  assert.match(JSON.parse(Buffer.from(first.json().nextCursor,'base64url').toString('utf8')).updatedAt,/\.\d{6}Z$/);
+  const second=await app.inject({method:'GET',url:`/v1/policies?${query}&limit=1&cursor=${encodeURIComponent(first.json().nextCursor)}`,headers:A});
+  assert.equal(second.statusCode,200,second.body);
+  assert.equal(second.json().items.length,1);
+  assert.notEqual(first.json().items[0].id,second.json().items[0].id);
+  const id=newer.json().id;
+  const detail=await app.inject({method:'GET',url:`/v1/policies/${id}`,headers:A});
+  assert.equal(detail.statusCode,200);
+  assert.equal(detail.headers.etag,'"1"');
+  assert.equal(Object.hasOwn(detail.json(),'policyNumber'),false);
+  const hidden=await app.inject({method:'GET',url:`/v1/policies/${id}`,headers:B});
+  assert.equal(hidden.statusCode,404);
+  const secret=`SYNTHETIC-SECRET-${randomUUID()}`;
+  const key=randomUUID();
+  const patchBody={carrierName:`${carrier} updated`,policyNumber:secret,status:'archived'};
+  const patchHeaders={...withKey(A,key),'if-match':'"1"','content-type':'application/merge-patch+json'};
+  const [archived,replayed]=await Promise.all([
+    app.inject({method:'PATCH',url:`/v1/policies/${id}`,headers:patchHeaders,payload:JSON.stringify(patchBody)}),
+    app.inject({method:'PATCH',url:`/v1/policies/${id}`,headers:patchHeaders,payload:JSON.stringify(patchBody)}),
+  ]);
+  assert.equal(archived.statusCode,200,archived.body);
+  assert.equal(replayed.statusCode,200,replayed.body);
+  assert.equal(archived.json().status,'archived');
+  assert.equal(archived.headers.etag,'"2"');
+  assert.equal(Object.hasOwn(archived.json(),'policyNumber'),false);
+  assert.equal(JSON.stringify(archived.json()).includes(secret),false);
+  const stale=await app.inject({method:'PATCH',url:`/v1/policies/${id}`,headers:{...withKey(A),'if-match':'"1"'},payload:{carrierName:'Stale Carrier'}});
+  assert.equal(stale.statusCode,412);
+  const active=await app.inject({method:'PATCH',url:`/v1/policies/${id}`,headers:{...withKey(A),'if-match':'"2"'},payload:{status:'active'}});
+  assert.equal(active.statusCode,200);
+  const invalidDate=await app.inject({method:'PATCH',url:`/v1/policies/${id}`,headers:{...withKey(A),'if-match':'"3"'},payload:{effectiveDate:'2027-01-01'}});
+  assert.equal(invalidDate.statusCode,422);
+  const activity=await app.inject({method:'GET',url:'/v1/activity?limit=100',headers:A});
+  assert.equal(activity.json().items.filter(event=>event.objectId===id&&event.eventType==='policy.archived').length,1);
+  assert.equal(JSON.stringify(activity.json()).includes(secret),false);
 });
 
 test('claim updates use optimistic version checks and audit successful changes', async () => {

@@ -143,6 +143,21 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
   /policies:
+    get:
+      tags: [Clients]
+      operationId: listPolicies
+      summary: List policies without exposing policy numbers
+      parameters:
+        - { name: clientId, in: query, schema: { type: string, format: uuid } }
+        - { name: propertyId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [active, archived] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100, description: Search by carrier name only } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 500 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200': { description: Tenant-scoped cursor page without policy number, content: { application/json: { schema: { $ref: '#/components/schemas/PolicyPage' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [Clients]
       operationId: createPolicy
@@ -159,6 +174,40 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /policies/{policyId}:
+    get:
+      tags: [Clients]
+      operationId: getPolicy
+      summary: Read policy metadata without its policy number
+      parameters:
+        - { name: policyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Policy metadata, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Clients]
+      operationId: updatePolicy
+      summary: Edit policy fields or archive/reactivate with optimistic concurrency
+      description: policyNumber is accepted as write-only input. It is excluded from responses, logs and audit change values.
+      parameters:
+        - { name: policyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/PolicyUpdate' }
+      responses:
+        '200': { description: Updated and audited without policy number, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /claims:
     get:
       tags: [Claims]
@@ -521,7 +570,8 @@ components:
         expirationDate: { type: [string, 'null'], format: date }
     Policy:
       type: object
-      required: [id, clientId, propertyId, carrierName, effectiveDate]
+      additionalProperties: false
+      required: [id, clientId, propertyId, carrierName, effectiveDate, status, version, createdAt]
       properties:
         id: { type: string, format: uuid }
         clientId: { type: string, format: uuid }
@@ -529,6 +579,26 @@ components:
         carrierName: { type: string }
         effectiveDate: { type: string, format: date }
         expirationDate: { type: [string, 'null'], format: date }
+        status: { type: string, enum: [active, archived] }
+        version: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PolicyPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Policy' } }
+        nextCursor: { type: [string, 'null'] }
+    PolicyUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        carrierName: { type: string, minLength: 1, maxLength: 120 }
+        policyNumber: { type: string, minLength: 1, maxLength: 100, writeOnly: true }
+        effectiveDate: { type: string, format: date }
+        expirationDate: { type: [string, 'null'], format: date }
+        status: { type: string, enum: [active, archived] }
     ClaimCreate:
       type: object
       description: policyholderIds may contain multiple active parties linked to clientId; if omitted, clientId is the sole party.

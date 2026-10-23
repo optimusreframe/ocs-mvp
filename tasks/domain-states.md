@@ -36,7 +36,7 @@ Los estados de OCS representan estado operativo; la agencia podrá versionar sus
 | Familia | Eventos sugeridos |
 |---|---|
 | Identity/tenant | `agency.created`, `agency.suspended`, `membership.invited`, `membership.accepted`, `membership.role_changed`, `membership.revoked`, `session.revoked` |
-| Client/claim | `client.created`, `client.updated`, `client.archived`, `property.created`, `property.updated`, `property.archived`, `policy.created`, `claim.created`, `claim.updated`, `claim.assigned`, `claim.transitioned`, `claim.closed`, `claim.reopened` |
+| Client/claim | `client.created`, `client.updated`, `client.archived`, `property.created`, `property.updated`, `property.archived`, `policy.created`, `policy.updated`, `policy.archived`, `claim.created`, `claim.updated`, `claim.assigned`, `claim.transitioned`, `claim.closed`, `claim.reopened` |
 | Operations | `task.created`, `task.assigned`, `task.status_changed`, `task.due_date_changed`, `workflow.draft_saved`, `workflow.published`, `workflow.rolled_back` |
 | Documents/portal | `document.registered`, `document.scan_completed`, `document.version_added`, `document.publication_changed`, `document.download_authorized`, `portal.access_denied` |
 | Finance/import | `finance.snapshot_received`, `reconciliation.created`, `reconciliation.updated`, `import.previewed`, `import.committed`, `import.failed` |
