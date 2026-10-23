@@ -27,6 +27,9 @@ test('health is local and protected routes require a fixed demo actor', async ()
   assert.equal(health.json().externalServices,false);
   const denied = await app.inject({ method:'GET',url:'/v1/claims' });
   assert.equal(denied.statusCode,401);
+  assert.equal(denied.headers['content-type'].startsWith('application/problem+json'),true);
+  assert.equal(denied.json().status,401);
+  assert.equal(typeof denied.json().traceId,'string');
   const unknown = await app.inject({ method:'GET',url:'/v1/claims',headers:{'x-ocs-demo-actor':'somebody'} });
   assert.equal(unknown.statusCode,401);
 });
@@ -41,6 +44,9 @@ test('row-level security isolates claim lists and hides cross-agency IDs', async
   assert.ok(forB.json().items.some(item=>item.id===claimB));
   const hidden = await app.inject({ method:'GET',url:`/v1/claims/${claimB}`,headers:A });
   assert.equal(hidden.statusCode,404);
+  const badCursor = await app.inject({ method:'GET',url:'/v1/claims?cursor=not-a-cursor',headers:A });
+  assert.equal(badCursor.statusCode,400);
+  assert.equal(badCursor.json().title,'Bad Request');
 });
 
 test('a permitted demo actor can create a tenant-scoped claim and audit it atomically', async () => {
@@ -56,11 +62,54 @@ test('a permitted demo actor can create a tenant-scoped claim and audit it atomi
   assert.equal(created.json().status,'open');
   const read = await app.inject({method:'GET',url:`/v1/claims/${created.json().id}`,headers:A});
   assert.equal(read.statusCode,200);
+  const firstPage = await app.inject({ method:'GET',url:'/v1/claims?limit=1',headers:A });
+  assert.equal(firstPage.statusCode,200);
+  assert.equal(firstPage.json().items.length,1);
+  assert.ok(firstPage.json().nextCursor);
+  const secondPage = await app.inject({ method:'GET',url:`/v1/claims?limit=1&cursor=${encodeURIComponent(firstPage.json().nextCursor)}`,headers:A });
+  assert.equal(secondPage.statusCode,200);
+  assert.equal(secondPage.json().items.length,1);
+  assert.notEqual(firstPage.json().items[0].id,secondPage.json().items[0].id);
   const forbidden = await app.inject({method:'POST',url:'/v1/claims',headers:{'x-ocs-demo-actor':'accounting-a'},payload:{
     clientId:'21111111-1111-4111-8111-111111111111',propertyId:'31111111-1111-4111-8111-111111111111',
     policyholderIds:['22111111-1111-4111-8111-111111111111'],lossType:'water',lossDate:'2026-09-25',region:'FL'
   }});
   assert.equal(forbidden.statusCode,403);
+});
+
+test('client CRUD is tenant-scoped, versioned, audited, and soft deletion is hidden', async () => {
+  const created=await app.inject({method:'POST',url:'/v1/clients',headers:A,payload:{displayName:'Synthetic CRUD Client · TEST'}});
+  assert.equal(created.statusCode,201,created.body);
+  const id=created.json().id;
+  const property=await app.inject({method:'POST',url:'/v1/properties',headers:A,payload:{clientId:id,addressLine1:'500 Synthetic Demo Road',city:'Orlando',region:'FL',postalCode:'32801'}});
+  assert.equal(property.statusCode,201,property.body);
+  const policy=await app.inject({method:'POST',url:'/v1/policies',headers:A,payload:{clientId:id,propertyId:property.json().id,carrierName:'Synthetic Carrier',policyNumber:'TEST-ONLY-001',effectiveDate:'2026-01-01'}});
+  assert.equal(policy.statusCode,201,policy.body);
+  assert.equal(Object.hasOwn(policy.json(),'policyNumber'),false);
+  const read=await app.inject({method:'GET',url:`/v1/clients/${id}`,headers:A});
+  assert.equal(read.statusCode,200);
+  assert.equal(read.headers.etag,'"1"');
+  const page=await app.inject({method:'GET',url:'/v1/clients?limit=1',headers:A});
+  assert.equal(page.statusCode,200);
+  assert.equal(page.json().items.length,1);
+  assert.ok(page.json().nextCursor);
+  const update=await app.inject({method:'PATCH',url:`/v1/clients/${id}`,headers:{...A,'if-match':'"1"'},payload:{displayName:'Synthetic CRUD Client Updated · TEST'}});
+  assert.equal(update.statusCode,200);
+  assert.equal(update.json().displayName,'Synthetic CRUD Client Updated · TEST');
+  const stale=await app.inject({method:'PATCH',url:`/v1/clients/${id}`,headers:{...A,'if-match':'"1"'},payload:{phone:'+10000000000'}});
+  assert.equal(stale.statusCode,412);
+  const foreign=await app.inject({method:'GET',url:`/v1/clients/${id}`,headers:B});
+  assert.equal(foreign.statusCode,404);
+  const del=await app.inject({method:'DELETE',url:`/v1/clients/${id}`,headers:{...A,'if-match':'"2"'}});
+  assert.equal(del.statusCode,200);
+  assert.equal(del.json().status,'deleted');
+  const after=await app.inject({method:'GET',url:`/v1/clients/${id}`,headers:A});
+  assert.equal(after.statusCode,404);
+  const claimForDeletedClient=await app.inject({method:'POST',url:'/v1/claims',headers:A,payload:{clientId:id,propertyId:property.json().id,policyId:policy.json().id,policyholderIds:[id],lossType:'wind',lossDate:'2026-09-25',region:'FL'}});
+  assert.equal(claimForDeletedClient.statusCode,404);
+  const invalid=await app.inject({method:'POST',url:'/v1/clients',headers:A,payload:{displayName:''}});
+  assert.equal(invalid.statusCode,400);
+  assert.equal(invalid.json().status,400);
 });
 
 test('claim updates use optimistic version checks and audit successful changes', async () => {

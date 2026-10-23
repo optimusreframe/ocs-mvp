@@ -43,7 +43,7 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 
 **Estados/eventos:** [`domain-states.md`](./domain-states.md) propone ciclos de vida para 14 entidades/conjuntos de entidades y catálogo de eventos auditables; reglas de claim siguen configurables y pendientes de aprobación.
 
-**Prototipo ejecutable:** [`../packages/ocs-domain/`](../packages/ocs-domain/) implementa reglas puras para crear/transicionar/asignar claims, validar policyholders múltiples/licencias y publicar/revocar documentos, usando contexto confiable inyectado y retornando eventos auditables. 15 pruebas unitarias pasan; no hay autenticación, HTTP, persistencia, integración con la demo ni servicio de producción.
+**Prototipo ejecutable:** [`../packages/ocs-domain/`](../packages/ocs-domain/) implementa reglas puras para crear/transicionar/asignar claims, validar policyholders múltiples/licencias y publicar/revocar documentos, usando contexto confiable inyectado y retornando eventos auditables. 15 pruebas unitarias pasan. La capa HTTP/DB es un spike local separado y no autenticado; véase más abajo y [`contracts/implementation-status.md`](./contracts/implementation-status.md).
 
 **Verificación:** revisar cada entidad contra las siete áreas y journeys; no copiar registros reales.
 
@@ -90,15 +90,17 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 - [ ] Reemplazar actor por header de demostración con autenticación real solo después de aprobar ADR y diseño de sesión.
 - [ ] Revisar y aprobar ADR de arquitectura y modelo de datos antes de tratar este esquema como contrato.
 
-**Evidencia del spike:** `npm run db:up`, `npm run db:migrate`, `npm run db:seed`, `npm run test:api` (7/7), `npm run test:domain` (15/15), `npm run build`. No se usaron servicios ni datos reales y no hubo publicación.
+**Evidencia del spike:** `npm run db:up`, `npm run db:migrate`, `npm run db:seed`, `npm run test:api` (8/8), `npm run test:domain` (15/15), `npm run build`, HTTP real en loopback para health/401/listado/ID cross-tenant. No se usaron servicios ni datos reales y no hubo publicación.
 
-## Phase 2 — Architecture and threat model (blocked by Phase 1 gate, not started)
+**Contratos y decisiones:** [`contracts/implementation-status.md`](./contracts/implementation-status.md) registra brechas del runtime vs. OpenAPI; [`adr/README.md`](./adr/README.md) indexa propuestas de arquitectura sin aprobación de producción.
+
+## Phase 2 — Architecture and threat model (approval gate pending; drafts in progress)
 
 **Preparación:** threat model inicial en [`threat-model.md`](./threat-model.md). Ninguna mitigación se considera implementada y el gate de Fase 1 sigue pendiente.
 
-- [ ] 2.1 Escribir ADRs de framework, cloud/region, tenancy, auth, DB, object storage, jobs y proveedores.
+- [ ] 2.1 ADRs parciales propuestos para runtime, tenancy, identidad y documentos/efectos. Framework local está registrado; cloud/region, DB de producción, auth provider, storage, jobs y vendors siguen sin decidir.
 - [ ] 2.2 Modelar amenazas para multi-tenancy, portal, documentos, IA, importación, webhooks y sesiones.
-- [ ] 2.3 Definir contratos API, auditoría, observabilidad, backup, retención, restore, rollback y costos.
+- [ ] 2.3 Identificar divergencias API draft/runtime, cursor y Problem Details en [`contracts/implementation-status.md`](./contracts/implementation-status.md); idempotencia, observabilidad, backup, retención, restore, rollback y costos siguen pendientes.
 - [ ] 2.4 Obtener gate de producto/seguridad/negocio antes de cuentas, servicios o gasto.
 
 ### Checkpoint — Architecture gate

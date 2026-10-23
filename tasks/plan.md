@@ -64,6 +64,8 @@ Artefactos de trabajo: [`product-scope.md`](./product-scope.md) (propuesta de al
 - [x] Proponer journeys y criterios observables en `acceptance/core-vertical-slice.md`; ejecutar tras aprobar y construir API/staging.
 - [ ] Resolver decisiones comerciales/operativas que cambian arquitectura sin conectar cuentas.
 
+**Spike local actual (no equivale a Fase 3):** Fastify/PostgreSQL corren solo en loopback con datos sintéticos; hay RLS, pruebas A/B, cliente CRUD, claims, actividad, cursor y auditoría. ADRs propuestos y brechas del contrato runtime están en [`adr/`](./adr/) y [`contracts/implementation-status.md`](./contracts/implementation-status.md). Auth real, idempotencia, portal, storage, CI y frontend API client siguen pendientes.
+
 El contrato API es una herramienta para revisar el journey, no una decisión de auth, hosting, persistencia o stack. Fase 2 debe revisar y ampliar versionado, errores, límites, auditoría, jobs y amenazas antes de implementarlo.
 
 **Entregables:** matriz de alcance, modelo conceptual, matriz de roles, catálogo de eventos/estados, acceptance pack.
@@ -83,6 +85,8 @@ El modelo de amenazas [`threat-model.md`](./threat-model.md) es un borrador prep
 - [ ] Contratos de API, versionado, idempotencia, paginación, errores y jobs.
 - [ ] Política de secrets, environment separation, migrations, audit, retention, backups y incident response.
 - [ ] Estimación de costo y plan de salida/portabilidad.
+
+ADRs de trabajo: [`adr/README.md`](./adr/README.md). El diseño local constituye evidencia técnica, no aprobación de identidad, proveedores, hosting ni modelo de entrega.
 
 **Gate 2:** decisiones de arquitectura/riesgo/costo revisadas antes de recursos cloud, cuentas o datos reales.
 

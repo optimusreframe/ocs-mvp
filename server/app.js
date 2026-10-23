@@ -18,6 +18,20 @@ const uuid = { type: 'string', format: 'uuid' };
 const object = (properties, required = []) => ({ type: 'object', additionalProperties: false, properties, required });
 const errorSchema = object({ error: { type:'string' }, traceId: { type:'string' } }, ['error','traceId']);
 const result = (rows) => rows[0] ?? null;
+const problem = (request, status, title, detail) => ({
+  type: 'about:blank', title, status, ...(detail ? { detail } : {}), traceId: request.id,
+});
+const encodeCursor = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+function decodeCursor(request, token, keys) {
+  if (!token) return null;
+  try {
+    if (token.length > 500) throw new Error('too long');
+    const parsed = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).sort().join(',') !== [...keys].sort().join(',')) throw new Error('shape');
+    if (keys.some((key) => typeof parsed[key] !== 'string' || parsed[key].length > 255)) throw new Error('value');
+    return parsed;
+  } catch { throw Object.assign(new Error('The cursor is invalid.'), { statusCode: 400, safe: true }); }
+}
 
 export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
   if (process.env.OCS_RUNTIME !== 'local-development') throw new Error('This API is restricted to OCS_RUNTIME=local-development.');
@@ -26,12 +40,12 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
   app.decorate('db', database);
   app.register(helmet, { contentSecurityPolicy: false });
   app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
-  app.setNotFoundHandler((request, reply) => reply.code(404).send({ error: 'Not found.', traceId: request.id }));
+  app.setNotFoundHandler((request, reply) => reply.type('application/problem+json').code(404).send(problem(request,404,'Not Found')));
 
   app.addHook('preHandler', async (request, reply) => {
     if (request.url === '/healthz') return;
     const actor = await resolveActor(request);
-    if (!actor) return reply.code(401).send({ error: 'Demo actor required.', traceId: request.id });
+    if (!actor) return reply.type('application/problem+json').code(401).send(problem(request,401,'Unauthorized','A fixed local demo actor is required.'));
     request.actor = actor;
   });
 
@@ -48,7 +62,7 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
   }
   function requirePermission(request, reply, permission) {
     if (!permissions[request.actor.role]?.includes(permission)) {
-      reply.code(403).send({ error: 'Permission denied.', traceId: request.id }); return false;
+      reply.type('application/problem+json').code(403).send(problem(request,403,'Forbidden')); return false;
     }
     return true;
   }
@@ -58,10 +72,12 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
     [randomUUID(), request.actor.agencyId, request.actor.id, eventType, objectType, objectId, JSON.stringify(changes), request.id]);
   const fail = (status, message) => Object.assign(new Error(message), { statusCode: status, safe: true });
   app.setErrorHandler((error, request, reply) => {
-    if (error.validation) return reply.code(400).send({ error: 'Invalid request.', traceId: request.id });
-    if (error.safe) return reply.code(error.statusCode).send({ error: error.message, traceId: request.id });
+    if (error.validation) return reply.type('application/problem+json').code(400).send(problem(request,400,'Bad Request','The request does not match the accepted schema.'));
+    if (error.safe) return reply.type('application/problem+json').code(error.statusCode).send(problem(request,error.statusCode,error.title ?? ({400:'Bad Request',404:'Not Found',409:'Conflict',412:'Precondition Failed',422:'Unprocessable Content'}[error.statusCode] ?? 'Request Failed'),error.message));
+    if (error.code === '23505') return reply.type('application/problem+json').code(409).send(problem(request,409,'Conflict','A record with the same unique value already exists.'));
+    if (error.code === '23514') return reply.type('application/problem+json').code(422).send(problem(request,422,'Unprocessable Content','A business rule rejected the change.'));
     request.log.error({ err: error, requestId: request.id }, 'Request failed');
-    return reply.code(500).send({ error: 'Request failed.', traceId: request.id });
+    return reply.type('application/problem+json').code(500).send(problem(request,500,'Internal Server Error'));
   });
 
   app.get('/healthz', async () => ({ status: 'ok', runtime: 'local-development', externalServices: false }));
@@ -69,20 +85,49 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
     if (!requirePermission(request, reply, 'clients.read')) return;
     return tx(request, async db => result((await db.query('SELECT id, display_name AS "displayName", status FROM agencies')).rows));
   });
-  app.get('/v1/clients', { schema: { querystring: object({ q:{type:'string',maxLength:100}, limit:{type:'integer',minimum:1,maximum:100,default:25} }), response:{200:{type:'object',properties:{items:{type:'array'},nextCursor:{type:['string','null']}}}} } }, async (request, reply) => {
+  app.get('/v1/clients', { schema: { querystring: object({ q:{type:'string',maxLength:100}, cursor:{type:'string',maxLength:500}, limit:{type:'integer',minimum:1,maximum:100,default:25} }), response:{200:{type:'object',required:['items','nextCursor'],properties:{items:{type:'array',items:{type:'object',required:['id','displayName','status','version'],properties:{id:uuid,displayName:{type:'string'},email:{type:['string','null']},phone:{type:['string','null']},status:{type:'string'},version:{type:'integer'},createdAt:{type:'string',format:'date-time'}}}},nextCursor:{type:['string','null']}}}} } }, async (request, reply) => {
     if (!requirePermission(request, reply, 'clients.read')) return;
-    return tx(request, async db => ({ items: (await db.query(`SELECT id, display_name AS "displayName", email, phone, status FROM clients WHERE ($1::text IS NULL OR display_name ILIKE '%'||$1||'%') ORDER BY display_name LIMIT $2`, [request.query.q ?? null, request.query.limit ?? 25])).rows, nextCursor: null }));
+    const cursor=decodeCursor(request,request.query.cursor,['name','id']);
+    return tx(request, async db => {
+      const rows=(await db.query(`SELECT id, display_name AS "displayName", email, phone, status,version,created_at AS "createdAt" FROM clients WHERE status<>'deleted' AND ($1::text IS NULL OR display_name ILIKE '%'||$1||'%') AND ($2::text IS NULL OR (display_name,id)>($2,$3::uuid)) ORDER BY display_name,id LIMIT $4`, [request.query.q??null,cursor?.name??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const hasMore=rows.length>(request.query.limit??25); if(hasMore) rows.pop();
+      const last=rows.at(-1); return {items:rows,nextCursor:hasMore&&last?encodeCursor({name:last.displayName,id:last.id}):null};
+    });
   });
-  app.post('/v1/clients', { schema: { body: object({ displayName:{type:'string',minLength:1,maxLength:200}, email:{type:'string',format:'email',maxLength:254}, phone:{type:'string',maxLength:40} }, ['displayName']), response:{201:{type:'object'}} } }, async (request, reply) => {
+  app.post('/v1/clients', { schema: { body: object({ displayName:{type:'string',minLength:1,maxLength:200}, email:{anyOf:[{type:'string',format:'email',maxLength:254},{type:'null'}]}, phone:{anyOf:[{type:'string',maxLength:40},{type:'null'}]} }, ['displayName']), response:{201:{type:'object',required:['id','displayName','status','version'],properties:{id:uuid,displayName:{type:'string'},email:{type:['string','null']},phone:{type:['string','null']},status:{type:'string'},version:{type:'integer'},createdAt:{type:'string',format:'date-time'}}}} } }, async (request, reply) => {
     if (!requirePermission(request, reply, 'clients.write')) return;
     const id = randomUUID();
     const client = await tx(request, async db => {
-      const row = result((await db.query(`INSERT INTO clients(id,agency_id,display_name,email,phone,status) VALUES($1,$2,$3,$4,$5,'active') RETURNING id,display_name AS "displayName",email,phone,status`, [id,request.actor.agencyId,request.body.displayName,request.body.email ?? null,request.body.phone ?? null])).rows);
+      const row = result((await db.query(`INSERT INTO clients(id,agency_id,display_name,email,phone,status) VALUES($1,$2,$3,$4,$5,'active') RETURNING id,display_name AS "displayName",email,phone,status,version,created_at AS "createdAt"`, [id,request.actor.agencyId,request.body.displayName,request.body.email ?? null,request.body.phone ?? null])).rows);
       await db.query(`INSERT INTO policyholders(id,agency_id,client_id,display_name,status) VALUES($1,$2,$1,$3,'active')`, [id,request.actor.agencyId,request.body.displayName]);
       await audit(db,request,'client.created','client',id);
       return row;
     });
     return reply.code(201).send(client);
+  });
+  app.get('/v1/clients/:clientId',{schema:{params:object({clientId:uuid},['clientId'])}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'clients.read')) return;
+    const client=await tx(request,async db=>result((await db.query(`SELECT id,display_name AS "displayName",email,phone,status,version,created_at AS "createdAt",updated_at AS "updatedAt" FROM clients WHERE id=$1 AND status<>'deleted'`,[request.params.clientId])).rows));
+    if(!client) throw fail(404,'Client not found.'); reply.header('etag',`"${client.version}"`); return client;
+  });
+  app.patch('/v1/clients/:clientId',{schema:{params:object({clientId:uuid},['clientId']),body:object({displayName:{type:'string',minLength:1,maxLength:200},email:{anyOf:[{type:'string',format:'email',maxLength:254},{type:'null'}]},phone:{anyOf:[{type:'string',maxLength:40},{type:'null'}]}})}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'clients.write')) return;
+    const expected=Number(String(request.headers['if-match']??'').replaceAll('"',''));if(!Number.isInteger(expected))throw fail(400,'If-Match version required.');
+    const client=await tx(request,async db=>{
+      const current=result((await db.query('SELECT id,version FROM clients WHERE id=$1 AND status<>\'deleted\' FOR UPDATE',[request.params.clientId])).rows);if(!current)throw fail(404,'Client not found.');if(current.version!==expected)throw fail(412,'Client changed; refresh and retry.');
+      if(!Object.keys(request.body).length)throw fail(400,'At least one field is required.');
+      const fields=request.body;
+      const updated=result((await db.query(`UPDATE clients SET display_name=COALESCE($3,display_name),email=CASE WHEN $4::boolean THEN $5::text ELSE email END,phone=CASE WHEN $6::boolean THEN $7::text ELSE phone END,version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING id,display_name AS "displayName",email,phone,status,version,created_at AS "createdAt",updated_at AS "updatedAt"`,[request.params.clientId,expected,fields.displayName??null,Object.hasOwn(fields,'email'),fields.email??null,Object.hasOwn(fields,'phone'),fields.phone??null])).rows);
+      await audit(db,request,'client.updated','client',updated.id,{changedFields:Object.keys(fields)});return updated;
+    });reply.header('etag',`"${client.version}"`);return client;
+  });
+  app.delete('/v1/clients/:clientId',{schema:{params:object({clientId:uuid},['clientId'])}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'clients.write')) return;
+    const expected=Number(String(request.headers['if-match']??'').replaceAll('"',''));if(!Number.isInteger(expected))throw fail(400,'If-Match version required.');
+    const deleted=await tx(request,async db=>{
+      const current=result((await db.query("SELECT id,version FROM clients WHERE id=$1 AND status<>'deleted' FOR UPDATE",[request.params.clientId])).rows);if(!current)throw fail(404,'Client not found.');if(current.version!==expected)throw fail(412,'Client changed; refresh and retry.');
+      const updated=result((await db.query("UPDATE clients SET status='deleted',version=version+1,updated_at=now() WHERE id=$1 RETURNING id,status,version",[request.params.clientId])).rows);await audit(db,request,'client.deleted','client',updated.id,{mode:'soft-delete'});return updated;
+    });reply.header('etag',`"${deleted.version}"`);return deleted;
   });
   app.post('/v1/properties', { schema:{body:object({clientId:uuid,addressLine1:{type:'string',minLength:1,maxLength:200},city:{type:'string',minLength:1,maxLength:100},region:{type:'string',pattern:'^[A-Z]{2}$'},postalCode:{type:'string',minLength:1,maxLength:16}},['clientId','addressLine1','city','region','postalCode'])} }, async (request,reply) => {
     if(!requirePermission(request,reply,'clients.write')) return;
@@ -97,37 +142,43 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
     if(!requirePermission(request,reply,'clients.write')) return;
     const id=randomUUID();
     const row=await tx(request,async db=>{
-      const exists=result((await db.query('SELECT id FROM properties WHERE id=$1 AND client_id=$2',[request.body.propertyId,request.body.clientId])).rows);
+      const exists=result((await db.query(`SELECT p.id FROM properties p JOIN clients c ON c.agency_id=p.agency_id AND c.id=p.client_id WHERE p.id=$1 AND p.client_id=$2 AND p.status='active' AND c.status='active'`,[request.body.propertyId,request.body.clientId])).rows);
       if(!exists) throw fail(404,'Property not found.');
-      const created=result((await db.query(`INSERT INTO policies(id,agency_id,client_id,property_id,carrier_name,policy_number,effective_date,expiration_date,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active') RETURNING id,client_id AS "clientId",property_id AS "propertyId",carrier_name AS "carrierName",policy_number AS "policyNumber",effective_date AS "effectiveDate",expiration_date AS "expirationDate",status`,[id,request.actor.agencyId,request.body.clientId,request.body.propertyId,request.body.carrierName,request.body.policyNumber,request.body.effectiveDate,request.body.expirationDate??null])).rows);
+      const created=result((await db.query(`INSERT INTO policies(id,agency_id,client_id,property_id,carrier_name,policy_number,effective_date,expiration_date,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active') RETURNING id,client_id AS "clientId",property_id AS "propertyId",carrier_name AS "carrierName",effective_date AS "effectiveDate",expiration_date AS "expirationDate",status`,[id,request.actor.agencyId,request.body.clientId,request.body.propertyId,request.body.carrierName,request.body.policyNumber,request.body.effectiveDate,request.body.expirationDate??null])).rows);
       await audit(db,request,'policy.created','policy',id); return created;
     }); return reply.code(201).send(row);
   });
   app.get('/v1/claims', {
-    schema: { querystring: object({ status: {type:'string',enum:['open','closed']}, q: {type:'string',maxLength:100}, limit: {type:'integer',minimum:1,maximum:100,default:25} }) }
+    schema: { querystring: object({ status: {type:'string',enum:['open','closed']}, q: {type:'string',maxLength:100}, cursor:{type:'string',maxLength:500}, limit: {type:'integer',minimum:1,maximum:100,default:25} }) }
   }, async (request,reply)=>{
     if(!requirePermission(request,reply,'claims.read')) return;
-    return tx(request,async db=>({items:(await db.query(`SELECT c.id,c.client_id AS "clientId", cl.display_name AS "clientName",c.property_id AS "propertyId",c.policy_id AS "policyId",c.loss_type AS "lossType",c.loss_date AS "lossDate",c.region,c.stage,c.status,c.assignee_membership_id AS "assigneeMembershipId",c.version FROM claims c JOIN clients cl ON cl.id=c.client_id WHERE ($1::text IS NULL OR c.status=$1) AND ($2::text IS NULL OR cl.display_name ILIKE '%'||$2||'%' OR c.id::text ILIKE '%'||$2||'%') ORDER BY c.updated_at DESC LIMIT $3`,[request.query.status??null,request.query.q??null,request.query.limit??25])).rows,nextCursor:null}));
+    const cursor=decodeCursor(request,request.query.cursor,['updatedAt','id']);
+    return tx(request,async db=>{
+      const rows=(await db.query(`SELECT c.id,c.client_id AS "clientId", cl.display_name AS "clientName",c.property_id AS "propertyId",c.policy_id AS "policyId",(SELECT COALESCE(json_agg(cph.policyholder_id ORDER BY cph.policyholder_id),'[]'::json) FROM claim_policyholders cph WHERE cph.claim_id=c.id) AS "policyholderIds",c.loss_type AS "lossType",c.loss_date AS "lossDate",c.region,c.stage,c.status,c.assignee_membership_id AS "assigneeMembershipId",c.version,c.created_at AS "createdAt",c.updated_at AS "updatedAt" FROM claims c JOIN clients cl ON cl.id=c.client_id WHERE ($1::text IS NULL OR c.status=$1) AND ($2::text IS NULL OR cl.display_name ILIKE '%'||$2||'%' OR c.id::text ILIKE '%'||$2||'%') AND ($3::timestamptz IS NULL OR (c.updated_at,c.id)<($3::timestamptz,$4::uuid)) ORDER BY c.updated_at DESC,c.id DESC LIMIT $5`,[request.query.status??null,request.query.q??null,cursor?.updatedAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const hasMore=rows.length>(request.query.limit??25); if(hasMore) rows.pop();
+      const last=rows.at(-1); return {items:rows.map(({updatedAt,...item})=>item),nextCursor:hasMore&&last?encodeCursor({updatedAt:last.updatedAt.toISOString(),id:last.id}):null};
+    });
   });
   app.post('/v1/claims',{schema:{body:object({clientId:uuid,propertyId:uuid,policyId:{anyOf:[uuid,{type:'null'}]},policyholderIds:{type:'array',items:uuid,minItems:1,maxItems:10},lossType:{type:'string',enum:['water','mold','wind','hurricane','fire','other']},lossDate:{type:'string',format:'date'},region:{type:'string',pattern:'^[A-Z]{2}$'}},['clientId','propertyId','policyholderIds','lossType','lossDate','region'])}},async(request,reply)=>{
     if(!requirePermission(request,reply,'claims.write')) return;
     const id=randomUUID();
     const claim=await tx(request,async db=>{
-      const related=result((await db.query(`SELECT p.id,p.client_id FROM properties p WHERE p.id=$1 AND p.client_id=$2 AND p.status='active'`,[request.body.propertyId,request.body.clientId])).rows);
+      const related=result((await db.query(`SELECT p.id,p.client_id FROM properties p JOIN clients c ON c.agency_id=p.agency_id AND c.id=p.client_id WHERE p.id=$1 AND p.client_id=$2 AND p.status='active' AND c.status='active'`,[request.body.propertyId,request.body.clientId])).rows);
       if(!related) throw fail(404,'Property not found for client.');
       if(request.body.policyId && !result((await db.query(`SELECT id FROM policies WHERE id=$1 AND client_id=$2 AND property_id=$3 AND status='active'`,[request.body.policyId,request.body.clientId,request.body.propertyId])).rows)) throw fail(404,'Policy not found for client and property.');
       const holders=(await db.query(`SELECT id FROM policyholders WHERE id=ANY($1::uuid[]) AND client_id=$2 AND status='active'`,[request.body.policyholderIds,request.body.clientId])).rows;
       if(holders.length!==new Set(request.body.policyholderIds).size) throw fail(404,'Policyholder not found for client.');
       const workflow=result((await db.query("SELECT id,version,initial_stage FROM claim_workflows WHERE status='published' ORDER BY version DESC LIMIT 1")).rows);
       if(!workflow) throw fail(409,'No published claim workflow.');
-      const row=result((await db.query(`INSERT INTO claims(id,agency_id,client_id,property_id,policy_id,loss_type,loss_date,region,stage,status,workflow_id,workflow_version,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'open',$10,$11,$12) RETURNING id,client_id AS "clientId",property_id AS "propertyId",policy_id AS "policyId",loss_type AS "lossType",loss_date AS "lossDate",region,stage,status,version`,[id,request.actor.agencyId,request.body.clientId,request.body.propertyId,request.body.policyId??null,request.body.lossType,request.body.lossDate,request.body.region,workflow.initial_stage,workflow.id,workflow.version,request.actor.id])).rows);
+      const row=result((await db.query(`INSERT INTO claims(id,agency_id,client_id,property_id,policy_id,loss_type,loss_date,region,stage,status,workflow_id,workflow_version,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'open',$10,$11,$12) RETURNING id,client_id AS "clientId",property_id AS "propertyId",policy_id AS "policyId",loss_type AS "lossType",loss_date AS "lossDate",region,stage,status,version,created_at AS "createdAt"`,[id,request.actor.agencyId,request.body.clientId,request.body.propertyId,request.body.policyId??null,request.body.lossType,request.body.lossDate,request.body.region,workflow.initial_stage,workflow.id,workflow.version,request.actor.id])).rows);
       for(const policyholderId of request.body.policyholderIds) await db.query('INSERT INTO claim_policyholders(agency_id,claim_id,policyholder_id) VALUES($1,$2,$3)',[request.actor.agencyId,id,policyholderId]);
+      row.policyholderIds=request.body.policyholderIds;
       await audit(db,request,'claim.created','claim',id,{stage:workflow.initial_stage}); return row;
     }); return reply.code(201).send(claim);
   });
   app.get('/v1/claims/:claimId',{schema:{params:object({claimId:uuid},['claimId'])}},async(request,reply)=>{
     if(!requirePermission(request,reply,'claims.read')) return;
-    const claim=await tx(request,async db=>result((await db.query(`SELECT id,client_id AS "clientId",property_id AS "propertyId",policy_id AS "policyId",loss_type AS "lossType",loss_date AS "lossDate",region,stage,status,assignee_membership_id AS "assigneeMembershipId",version FROM claims WHERE id=$1`,[request.params.claimId])).rows));
+    const claim=await tx(request,async db=>result((await db.query(`SELECT c.id,c.client_id AS "clientId",c.property_id AS "propertyId",c.policy_id AS "policyId",(SELECT COALESCE(json_agg(cph.policyholder_id ORDER BY cph.policyholder_id),'[]'::json) FROM claim_policyholders cph WHERE cph.claim_id=c.id) AS "policyholderIds",c.loss_type AS "lossType",c.loss_date AS "lossDate",c.region,c.stage,c.status,c.assignee_membership_id AS "assigneeMembershipId",c.version,c.created_at AS "createdAt" FROM claims c WHERE c.id=$1`,[request.params.claimId])).rows));
     if(!claim) throw fail(404,'Claim not found.'); reply.header('etag',`"${claim.version}"`); return claim;
   });
   app.patch('/v1/claims/:claimId',{schema:{params:object({claimId:uuid},['claimId']),body:object({lossType:{type:'string',enum:['water','mold','wind','hurricane','fire','other']},lossDate:{type:'string',format:'date'},region:{type:'string',pattern:'^[A-Z]{2}$'},policyId:{anyOf:[uuid,{type:'null'}]}})}},async(request,reply)=>{
@@ -139,7 +190,8 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
       if(before.version!==expected) throw fail(412,'Claim changed; refresh and retry.');
       const fields=request.body; if(!Object.keys(fields).length) throw fail(400,'At least one field is required.');
       if(fields.policyId && !result((await db.query('SELECT id FROM policies WHERE id=$1 AND client_id=(SELECT client_id FROM claims WHERE id=$2) AND property_id=(SELECT property_id FROM claims WHERE id=$2)',[fields.policyId,request.params.claimId])).rows)) throw fail(404,'Policy not found for claim.');
-      const updated=result((await db.query(`UPDATE claims SET loss_type=COALESCE($3,loss_type),loss_date=COALESCE($4::date,loss_date),region=COALESCE($5,region),policy_id=CASE WHEN $6::boolean THEN $7::uuid ELSE policy_id END,version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING id,client_id AS "clientId",property_id AS "propertyId",policy_id AS "policyId",loss_type AS "lossType",loss_date AS "lossDate",region,stage,status,version`,[request.params.claimId,expected,fields.lossType??null,fields.lossDate??null,fields.region??null,Object.hasOwn(fields,'policyId'),fields.policyId??null])).rows);
+      const updated=result((await db.query(`UPDATE claims SET loss_type=COALESCE($3,loss_type),loss_date=COALESCE($4::date,loss_date),region=COALESCE($5,region),policy_id=CASE WHEN $6::boolean THEN $7::uuid ELSE policy_id END,version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING id,client_id AS "clientId",property_id AS "propertyId",policy_id AS "policyId",loss_type AS "lossType",loss_date AS "lossDate",region,stage,status,version,created_at AS "createdAt"`,[request.params.claimId,expected,fields.lossType??null,fields.lossDate??null,fields.region??null,Object.hasOwn(fields,'policyId'),fields.policyId??null])).rows);
+      updated.policyholderIds=(await db.query(`SELECT policyholder_id FROM claim_policyholders WHERE claim_id=$1 ORDER BY policyholder_id`,[request.params.claimId])).rows.map(item=>item.policyholder_id);
       await audit(db,request,'claim.updated','claim',updated.id,fields); return updated;
     }); reply.header('etag',`"${claim.version}"`); return claim;
   });
@@ -179,9 +231,14 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
       const row=result((await db.query(`INSERT INTO documents(id,agency_id,claim_id,document_type,file_name,media_type,byte_size,classification,scan_status,status,visibility,policyholder_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'not_uploaded','metadata_only','internal',$9,$10) RETURNING id,claim_id AS "claimId",document_type AS "documentType",file_name AS "fileName",media_type AS "mediaType",byte_size AS "byteSize",classification,scan_status AS "scanStatus",status,visibility`,[id,request.actor.agencyId,request.params.claimId,request.body.documentType,request.body.fileName,request.body.mediaType,request.body.byteSize??null,request.body.classification,request.body.policyholderId??null,request.actor.id])).rows); await audit(db,request,'document.metadata_registered','document',id,{status:'metadata_only',visibility:'internal'}); return row;
     }); return reply.code(201).send(doc);
   });
-  app.get('/v1/activity',{schema:{querystring:object({limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
+  app.get('/v1/activity',{schema:{querystring:object({cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
     if(!requirePermission(request,reply,'activity.read')) return;
-    return tx(request,async db=>({items:(await db.query(`SELECT id,event_type AS "eventType",object_type AS "objectType",object_id AS "objectId",result,occurred_at AS "occurredAt",changes FROM audit_events ORDER BY occurred_at DESC LIMIT $1`,[request.query.limit??25])).rows}));
+    const cursor=decodeCursor(request,request.query.cursor,['occurredAt','id']);
+    return tx(request,async db=>{
+      const rows=(await db.query(`SELECT id,event_type AS "eventType",object_type AS "objectType",object_id AS "objectId",result,occurred_at AS "occurredAt",changes FROM audit_events WHERE ($1::timestamptz IS NULL OR (occurred_at,id)<($1::timestamptz,$2::uuid)) ORDER BY occurred_at DESC,id DESC LIMIT $3`,[cursor?.occurredAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const hasMore=rows.length>(request.query.limit??25);if(hasMore)rows.pop();const last=rows.at(-1);
+      return {items:rows,nextCursor:hasMore&&last?encodeCursor({occurredAt:last.occurredAt.toISOString(),id:last.id}):null};
+    });
   });
   app.addHook('onClose', async () => { if (!pool) await database.end(); });
   return app;
