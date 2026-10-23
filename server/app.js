@@ -260,6 +260,14 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
       const last=rows.at(-1);return {items:rows.map(({updatedAt,...item})=>item),nextCursor:hasMore&&last?encodeCursor({updatedAt:last.updatedAt.toISOString(),id:last.id}):null};
     });
   });
+  app.get('/v1/tasks/:taskId',{schema:{params:object({taskId:uuid},['taskId'])}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'tasks.read')) return;
+    const task=await tx(request,async db=>result((await db.query(`SELECT id,claim_id AS "claimId",title,assignee_membership_id AS "assigneeMembershipId",due_at AS "dueAt",priority,status,version,created_at AS "createdAt",updated_at AS "updatedAt",created_by AS "createdBy" FROM tasks WHERE id=$1`,[request.params.taskId])).rows));
+    if(!task||(request.actor.role!=='agency_admin'&&task.assigneeMembershipId!==request.actor.membershipId&&task.createdBy!==request.actor.id)) throw fail(404,'Task not found.');
+    const {createdBy,...visible}=task;
+    reply.header('etag',`"${visible.version}"`);
+    return visible;
+  });
   app.patch('/v1/tasks/:taskId',{schema:{params:object({taskId:uuid},['taskId']),body:object({title:{type:'string',minLength:1,maxLength:200},assigneeMembershipId:uuid,dueAt:{type:['string','null'],format:'date-time'},priority:{type:'string',enum:['low','normal','high','urgent']},status:{type:'string',enum:['open','in_progress','blocked','done','cancelled']}})}},async(request,reply)=>{
     if(!requirePermission(request,reply,'tasks.write')) return;
     const expected=Number(String(request.headers['if-match']??'').replaceAll('"','')); if(!Number.isInteger(expected)) throw fail(400,'If-Match version required.');

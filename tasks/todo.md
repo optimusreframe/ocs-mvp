@@ -90,6 +90,7 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 - [x] Persistir idempotency keys scoped a agencia/actor/operación; replay transaccional, conflicto para payload distinto y prueba concurrente/auditoría.
 - [x] Implementar `PATCH /tasks/{taskId}` con media type merge-patch, ETag, idempotencia, reglas de estado permitidas y auditoría; mantener completion bloqueado sin checklist.
 - [x] Implementar `GET /tasks` con filtros, cursor, scope por Admin/creador/asignado y un índice de paginación.
+- [x] Implementar `GET /tasks/{taskId}` con `ETag` y autorización de recurso por el mismo scope.
 - [ ] Aprobar retención/minimización de snapshots y agregar limpieza programada antes de usar datos reales.
 - [ ] Reemplazar actor por header de demostración con autenticación real solo después de aprobar ADR y diseño de sesión.
 - [ ] Revisar y aprobar ADR de arquitectura y modelo de datos antes de tratar este esquema como contrato.

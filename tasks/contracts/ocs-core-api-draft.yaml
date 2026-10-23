@@ -251,6 +251,17 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /tasks/{taskId}:
+    get:
+      tags: [Tasks]
+      operationId: getTask
+      summary: Read a task within the current actor's scope
+      parameters:
+        - { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Task, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [Tasks]
       operationId: updateTask
@@ -527,6 +538,7 @@ components:
             status: { type: string, enum: [open, in_progress, blocked, done, cancelled] }
             version: { type: integer, minimum: 1 }
             createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
     TaskPage:
       type: object
       additionalProperties: false

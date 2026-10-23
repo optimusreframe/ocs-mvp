@@ -164,6 +164,13 @@ test('task update uses ETags, idempotent writes, allowed states, and audit', asy
   assert.equal(created.json().status,'open');
   assert.equal(created.json().version,1);
   assert.equal(typeof created.json().createdAt,'string');
+  const read=await app.inject({method:'GET',url:`/v1/tasks/${created.json().id}`,headers:A});
+  assert.equal(read.statusCode,200,read.body);
+  assert.equal(read.headers.etag,'"1"');
+  const assigneeRead=await app.inject({method:'GET',url:`/v1/tasks/${created.json().id}`,headers:{'x-ocs-demo-actor':'adjuster-a'}});
+  assert.equal(assigneeRead.statusCode,200);
+  const outOfScopeRead=await app.inject({method:'GET',url:`/v1/tasks/${created.json().id}`,headers:{'x-ocs-demo-actor':'assistant-a'}});
+  assert.equal(outOfScopeRead.statusCode,404);
   const outOfScope=await app.inject({method:'PATCH',url:`/v1/tasks/${created.json().id}`,headers:{...withKey({'x-ocs-demo-actor':'assistant-a'}),'if-match':'"1"'},payload:{title:'Out of scope edit'}});
   assert.equal(outOfScope.statusCode,404);
   const key=randomUUID();
