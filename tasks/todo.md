@@ -43,7 +43,7 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 
 **Estados/eventos:** [`domain-states.md`](./domain-states.md) propone ciclos de vida para 14 entidades/conjuntos de entidades y catálogo de eventos auditables; reglas de claim siguen configurables y pendientes de aprobación.
 
-**Prototipo ejecutable:** [`../packages/ocs-domain/`](../packages/ocs-domain/) implementa reglas puras para crear/transicionar/asignar claims y publicar/revocar documentos, usando contexto confiable inyectado y retornando eventos auditables. 14 pruebas unitarias pasan; no hay autenticación, HTTP, persistencia, integración con la demo ni servicio de producción.
+**Prototipo ejecutable:** [`../packages/ocs-domain/`](../packages/ocs-domain/) implementa reglas puras para crear/transicionar/asignar claims, validar policyholders múltiples/licencias y publicar/revocar documentos, usando contexto confiable inyectado y retornando eventos auditables. 15 pruebas unitarias pasan; no hay autenticación, HTTP, persistencia, integración con la demo ni servicio de producción.
 
 **Verificación:** revisar cada entidad contra las siete áreas y journeys; no copiar registros reales.
 

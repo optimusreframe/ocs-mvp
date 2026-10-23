@@ -27,9 +27,10 @@ export function setDocumentPublication(document, claim, request, expectedRevisio
   const policyholder = Array.isArray(context.policyholders)
     ? context.policyholders.find((record) => record.id === request.policyholderId && record.agencyId === context.agencyId && record.status === 'active')
     : undefined;
+  const belongsToClaimClient = policyholder && (policyholder.id === claim.clientId || policyholder.clientId === claim.clientId);
   const isShareable = document.classification === 'customer_shareable';
   const isClean = document.scanStatus === 'clean' && document.status === 'available_internal';
-  if (request.visibility === 'customer' && (!isLinked || !policyholder || !isShareable || !isClean)) {
+  if (request.visibility === 'customer' && (!isLinked || !belongsToClaimClient || !isShareable || !isClean)) {
     fail('PUBLICATION_NOT_ALLOWED', 'This document cannot be published to the selected policyholder.', 422);
   }
 

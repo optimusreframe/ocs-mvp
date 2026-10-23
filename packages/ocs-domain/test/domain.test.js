@@ -15,7 +15,10 @@ const baseContext = (permissions = ['claims.create', 'claims.assign', 'claims.tr
   policies: [{ id: 'policy-a', agencyId, clientId: 'client-a', propertyId: 'property-a', status: 'active' }],
   memberships: [{ id: 'membership-b', agencyId, userId: 'user-b', role: 'adjuster', status: 'active' }],
   licenses: [{ id: 'license-b-fl', agencyId, membershipId: 'membership-b', region: 'FL', status: 'active', validFrom: '2026-01-01T00:00:00.000Z', expiresAt: '2027-01-01T00:00:00.000Z' }],
-  policyholders: [{ id: 'customer-a', agencyId, status: 'active' }],
+  policyholders: [
+    { id: 'client-a', agencyId, clientId: 'client-a', status: 'active' },
+    { id: 'customer-a', agencyId, clientId: 'client-a', status: 'active' },
+  ],
   workflow: {
     id: 'workflow-a', version: 3, status: 'published', initialStage: 'intake', stages: [{ key: 'intake' }, { key: 'review' }, { key: 'closed' }],
     transitions: [{ key: 'submit-review', from: 'intake', to: 'review', requiredDocumentTypes: ['estimate'] }, { key: 'close', from: 'review', to: 'closed' }],
@@ -37,11 +40,12 @@ function assertDomainError(run, code, status) {
 }
 
 test('createClaim creates a tenant-owned claim with the published initial workflow and audit event', () => {
-  const result = createClaim({ clientId: 'client-a', propertyId: 'property-a', policyId: 'policy-a', lossType: 'water', lossDate: '2026-10-01' }, baseContext(), { idFactory, now });
+  const result = createClaim({ clientId: 'client-a', policyholderIds: ['customer-a'], propertyId: 'property-a', policyId: 'policy-a', lossType: 'water', lossDate: '2026-10-01' }, baseContext(), { idFactory, now });
   assert.equal(result.claim.id, 'generated-1');
   assert.equal(result.claim.agencyId, agencyId);
   assert.equal(result.claim.stage, 'intake');
   assert.equal(result.claim.workflowVersion, 3);
+  assert.deepEqual(result.claim.policyholderIds, ['customer-a']);
   assert.equal(result.events[0].type, 'claim.created');
   assert.equal(result.events[0].agencyId, agencyId);
 });
@@ -50,6 +54,16 @@ test('createClaim rejects a cross-tenant client without revealing it', () => {
   const context = baseContext();
   context.clients.push({ id: 'client-b', agencyId: 'agency-b', status: 'active' });
   assertDomainError(() => createClaim({ clientId: 'client-b', propertyId: 'property-a', lossType: 'water', lossDate: '2026-10-01' }, context), 'NOT_FOUND', 404);
+});
+
+test('createClaim requires unique active policyholders linked to the client', () => {
+  const context = baseContext();
+  context.policyholders.push({ id: 'customer-b', agencyId: 'agency-b', clientId: 'client-a', status: 'active' });
+  assertDomainError(() => createClaim({ clientId: 'client-a', policyholderIds: ['customer-b'], propertyId: 'property-a', lossType: 'water', lossDate: '2026-10-01' }, context), 'NOT_FOUND', 404);
+  assertDomainError(() => createClaim({ clientId: 'client-a', policyholderIds: [], propertyId: 'property-a', lossType: 'water', lossDate: '2026-10-01' }, context), 'VALIDATION_ERROR', 400);
+  assertDomainError(() => createClaim({ clientId: 'client-a', policyholderIds: ['customer-a', 'customer-a'], propertyId: 'property-a', lossType: 'water', lossDate: '2026-10-01' }, context), 'VALIDATION_ERROR', 400);
+  const linked = createClaim({ clientId: 'client-a', policyholderIds: ['client-a', 'customer-a'], propertyId: 'property-a', lossType: 'water', lossDate: '2026-10-01' }, context);
+  assert.deepEqual(linked.claim.policyholderIds, ['client-a', 'customer-a']);
 });
 
 test('createClaim rejects mismatched property and policy relationships', () => {
@@ -148,6 +162,9 @@ test('setDocumentPublication fails closed for unlinked, restricted, unscanned, o
   assertDomainError(() => setDocumentPublication(documentFixture({ scanStatus: 'pending' }), claim, { visibility: 'customer', policyholderId: 'customer-a', confirmed: true }, 1, baseContext()), 'PUBLICATION_NOT_ALLOWED', 422);
   assertDomainError(() => setDocumentPublication(documentFixture(), claim, { visibility: 'customer', policyholderId: 'customer-a', confirmed: false }, 1, baseContext()), 'CONFIRMATION_REQUIRED', 422);
   assertDomainError(() => setDocumentPublication(documentFixture(), claim, { visibility: 'customer', policyholderId: 'customer-a', confirmed: true }, 0, baseContext()), 'VERSION_CONFLICT', 412);
+  const wrongClientContext = baseContext();
+  wrongClientContext.policyholders.push({ id: 'customer-other', agencyId, clientId: 'other-client', status: 'active' });
+  assertDomainError(() => setDocumentPublication(documentFixture(), claimFixture({ policyholderIds: ['customer-other'] }), { visibility: 'customer', policyholderId: 'customer-other', confirmed: true }, 1, wrongClientContext), 'PUBLICATION_NOT_ALLOWED', 422);
 });
 
 test('setDocumentPublication denies cross-tenant data and missing capability', () => {

@@ -434,12 +434,18 @@ components:
         expirationDate: { type: [string, 'null'], format: date }
     ClaimCreate:
       type: object
+      description: policyholderIds may contain multiple active parties linked to clientId; if omitted, clientId is the sole party.
       additionalProperties: false
       required: [clientId, propertyId, lossType, lossDate]
       properties:
         clientId: { type: string, format: uuid }
         propertyId: { type: string, format: uuid }
         policyId: { type: [string, 'null'], format: uuid }
+        policyholderIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, format: uuid }
         lossType: { type: string, enum: [water, mold, wind, hurricane, fire, other] }
         lossDate: { type: string, format: date }
         region: { type: string, minLength: 2, maxLength: 2 }
@@ -452,12 +458,13 @@ components:
         lossDate: { type: string, format: date }
     Claim:
       type: object
-      required: [id, clientId, propertyId, lossType, lossDate, stage, status, createdAt]
+      required: [id, clientId, policyholderIds, propertyId, lossType, lossDate, stage, status, createdAt]
       properties:
         id: { type: string, format: uuid }
         clientId: { type: string, format: uuid }
         propertyId: { type: string, format: uuid }
         policyId: { type: [string, 'null'], format: uuid }
+        policyholderIds: { type: array, items: { type: string, format: uuid } }
         lossType: { type: string }
         lossDate: { type: string, format: date }
         stage: { type: string }

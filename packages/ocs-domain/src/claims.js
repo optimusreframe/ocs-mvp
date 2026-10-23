@@ -65,6 +65,17 @@ export function createClaim(input, context, dependencies = {}) {
   if (client.status !== 'active' || property.status !== 'active') fail('RECORD_NOT_ACTIVE', 'The client and property must be active.', 422);
   if (property.clientId !== client.id) fail('RELATIONSHIP_MISMATCH', 'The property is not linked to this client.', 422);
 
+  const policyholderIds = input.policyholderIds ?? [client.id];
+  if (!Array.isArray(policyholderIds) || policyholderIds.length === 0 || new Set(policyholderIds).size !== policyholderIds.length) {
+    fail('VALIDATION_ERROR', 'At least one unique policyholder is required.');
+  }
+  for (const policyholderId of policyholderIds) {
+    const policyholder = requireObject(findInAgency(context.policyholders, policyholderId, context.agencyId));
+    if (policyholder.status !== 'active' || (policyholder.id !== client.id && policyholder.clientId !== client.id)) {
+      fail('RELATIONSHIP_MISMATCH', 'Every policyholder must be active and linked to this client.', 422);
+    }
+  }
+
   let policy;
   if (input.policyId) {
     policy = requireObject(findInAgency(context.policies, input.policyId, context.agencyId));
@@ -90,6 +101,7 @@ export function createClaim(input, context, dependencies = {}) {
     id: idFactory(),
     agencyId: context.agencyId,
     clientId: client.id,
+    policyholderIds: [...policyholderIds],
     propertyId: property.id,
     ...(policy ? { policyId: policy.id } : {}),
     lossType: input.lossType,
