@@ -87,6 +87,8 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 - [x] Añadir migración multi-tenant con RLS habilitada y forzada para cada tabla scoped.
 - [x] Implementar API Fastify local para el slice cliente/propiedad/póliza/claim/asignación/workflow/tarea/metadata documental/auditoría.
 - [x] Añadir pruebas de aislamiento entre agencias, versión optimista, permisos demo y fallos cerrados para docs sin carga/escaneo.
+- [x] Persistir idempotency keys scoped a agencia/actor/operación; replay transaccional, conflicto para payload distinto y prueba concurrente/auditoría.
+- [ ] Aprobar retención/minimización de snapshots y agregar limpieza programada antes de usar datos reales.
 - [ ] Reemplazar actor por header de demostración con autenticación real solo después de aprobar ADR y diseño de sesión.
 - [ ] Revisar y aprobar ADR de arquitectura y modelo de datos antes de tratar este esquema como contrato.
 
@@ -100,7 +102,7 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 
 - [ ] 2.1 ADRs parciales propuestos para runtime, tenancy, identidad y documentos/efectos. Framework local está registrado; cloud/region, DB de producción, auth provider, storage, jobs y vendors siguen sin decidir.
 - [ ] 2.2 Modelar amenazas para multi-tenancy, portal, documentos, IA, importación, webhooks y sesiones.
-- [ ] 2.3 Identificar divergencias API draft/runtime, cursor y Problem Details en [`contracts/implementation-status.md`](./contracts/implementation-status.md); idempotencia, observabilidad, backup, retención, restore, rollback y costos siguen pendientes.
+- [ ] 2.3 Mantener divergencias API draft/runtime en [`contracts/implementation-status.md`](./contracts/implementation-status.md); cursor, Problem Details e idempotencia ya existen solo en el spike local. Observabilidad, backup, política/job de retención, restore, rollback y costos siguen pendientes.
 - [ ] 2.4 Obtener gate de producto/seguridad/negocio antes de cuentas, servicios o gasto.
 
 ### Checkpoint — Architecture gate

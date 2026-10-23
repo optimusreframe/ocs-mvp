@@ -10,7 +10,7 @@ El OpenAPI en [`ocs-core-api-draft.yaml`](./ocs-core-api-draft.yaml) sigue siend
 | Agencia | `GET /v1/agency` | Query bajo contexto RLS |
 | Clientes | `GET/POST /v1/clients`, `GET/PATCH/DELETE /v1/clients/:clientId` | Lista cursor; create/read/edit/soft-delete; ETag; auditoría; Problem Details; aislamiento |
 | Base de claim | `POST /v1/properties`, `POST /v1/policies` | Validación de relaciones dentro del tenant |
-| Claims | `GET/POST /v1/claims`, `GET/PATCH /v1/claims/:claimId`, assignments, transitions | Lista cursor con parties, creación atómica, ETag, license gate, workflow y auditoría |
+| Claims | `GET/POST /v1/claims`, `GET/PATCH /v1/claims/:claimId`, assignments, transitions | Lista cursor con parties, escrituras con idempotencia, ETag, license gate, workflow y auditoría |
 | Tareas | `POST /v1/tasks` | Creación vinculada a claim/membership |
 | Documentos | `POST /v1/claims/:claimId/documents` | Registra metadata `not_uploaded/metadata_only/internal`; sin bytes ni publicación |
 | Actividad | `GET /v1/activity` | Lista cursor dentro del tenant |
@@ -18,7 +18,7 @@ El OpenAPI en [`ocs-core-api-draft.yaml`](./ocs-core-api-draft.yaml) sigue siend
 ## Brechas bloqueantes conocidas
 
 - No hay auth real: `X-OCS-Demo-Actor` solo resuelve actores sintéticos prefijados en local. No exponer la API.
-- El contrato requiere `Idempotency-Key` para varias escrituras. El spike aún no persiste/reproduce idempotencia; no asumir que una escritura se puede reintentar tras timeout.
+- Las escrituras POST/PATCH del slice que requieren clave guardan hash y snapshot de respuesta por agencia/actor/operación/key dentro de la misma transacción. La repetición idéntica reproduce la respuesta; reutilizar la clave con otro payload da 409. La retención de 24 horas es provisional y no aprobada para producción; la limpieza expirada es oportunista al recibir otra escritura, no hay job ni política aprobada. Los snapshots podrían incluir PII si se usaran datos reales: limitar el spike a fixtures sintéticos y no exponerlo.
 - El body de cliente usa `displayName` en vez de separar nombres del borrador; la forma de identidad/organización del cliente requiere decisión de producto.
 - Crear claim requiere explícitamente `policyholderIds` y `region`, mientras el borrador permite omitir parties y region. Acordar invariantes y actualizar contrato/código juntos.
 - Asignación usa `assigneeMembershipId` y el borrador usa `membershipId`.
@@ -28,12 +28,12 @@ El OpenAPI en [`ocs-core-api-draft.yaml`](./ocs-core-api-draft.yaml) sigue siend
 
 ## Evidencia actual
 
-Las pruebas de `server/test/api.test.js` demuestran únicamente las rutas/escenarios implementados contra fixtures sintéticos locales. `npm run test:api` no valida seguridad de una identidad real ni contrato de producción.
+Las pruebas de `server/test/api.test.js` demuestran únicamente las rutas/escenarios implementados contra fixtures sintéticos locales, incluyendo replay concurrente, rechazo de clave reutilizada con payload distinto, una sola auditoría de creación y rechazo de clave ausente. `npm run test:api` no valida seguridad de una identidad real ni contrato de producción.
 
 ## Próximo trabajo de contrato
 
 1. Acordar definición y ciclo de vida de cliente/policyholder y estados de baja.
-2. Diseñar registro transaccional de idempotencia (scope, hash, replay, expiración y protección de datos) antes de prometer retry seguro.
+2. Aprobar scope, expiración, minimización/redacción de respuestas y job de limpieza de idempotencia antes de usar datos reales o prometer retry en producción.
 3. Llevar schemas de runtime y OpenAPI a una fuente compartida o agregar contract tests que validen ejemplos y códigos.
 4. Completar rutas de core que decida Gate 1 y cubrir cada operación negativa/positiva.
 
