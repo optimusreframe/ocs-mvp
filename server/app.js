@@ -288,6 +288,18 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
     const claim=await tx(request,async db=>result((await db.query(`SELECT c.id,c.client_id AS "clientId",c.property_id AS "propertyId",c.policy_id AS "policyId",(SELECT COALESCE(json_agg(cph.policyholder_id ORDER BY cph.policyholder_id),'[]'::json) FROM claim_policyholders cph WHERE cph.claim_id=c.id) AS "policyholderIds",c.loss_type AS "lossType",c.loss_date AS "lossDate",c.region,c.stage,c.status,c.assignee_membership_id AS "assigneeMembershipId",c.version,c.created_at AS "createdAt" FROM claims c WHERE c.id=$1`,[request.params.claimId])).rows));
     if(!claim) throw fail(404,'Claim not found.'); reply.header('etag',`"${claim.version}"`); return claim;
   });
+  app.get('/v1/claims/:claimId/activity',{schema:{params:object({claimId:uuid},['claimId']),querystring:object({cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'claims.read')||!requirePermission(request,reply,'activity.read'))return;
+    const cursor=decodeCursor(request,request.query.cursor,['occurredAt','id']);
+    if(cursor&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.occurredAt)||!Number.isFinite(Date.parse(cursor.occurredAt))||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor.id)))throw fail(400,'The cursor is invalid.');
+    return tx(request,async db=>{
+      const claim=result((await db.query('SELECT id,assignee_membership_id AS "assigneeMembershipId",created_by AS "createdBy" FROM claims WHERE id=$1',[request.params.claimId])).rows);
+      if(!claim||!canReadClaimInDemoScope(request.actor,claim))throw fail(404,'Claim not found.');
+      const rows=(await db.query(`SELECT e.id,e.event_type AS "eventType",e.object_type AS "objectType",e.object_id AS "objectId",e.result,to_char(e.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "occurredAt" FROM audit_events e WHERE ((e.object_type='claim' AND e.object_id=$1) OR (e.object_type='task' AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=e.object_id AND t.claim_id=$1)) OR (e.object_type='document' AND EXISTS(SELECT 1 FROM documents d WHERE d.id=e.object_id AND d.claim_id=$1))) AND ($2::timestamptz IS NULL OR (e.occurred_at,e.id)<($2::timestamptz,$3::uuid)) ORDER BY e.occurred_at DESC,e.id DESC LIMIT $4`,[request.params.claimId,cursor?.occurredAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const hasMore=rows.length>(request.query.limit??25);if(hasMore)rows.pop();const last=rows.at(-1);
+      return {items:rows,nextCursor:hasMore&&last?encodeCursor({occurredAt:last.occurredAt,id:last.id}):null};
+    });
+  });
   app.patch('/v1/claims/:claimId',{schema:{params:object({claimId:uuid},['claimId']),body:object({lossType:{type:'string',enum:['water','mold','wind','hurricane','fire','other']},lossDate:{type:'string',format:'date'},region:{type:'string',pattern:'^[A-Z]{2}$'},policyId:{anyOf:[uuid,{type:'null'}]}})}},async(request,reply)=>{
     if(!requirePermission(request,reply,'claims.write')) return;
     const raw=request.headers['if-match']; const expected=Number(String(raw??'').replaceAll('"',''));

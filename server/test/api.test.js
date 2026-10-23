@@ -354,6 +354,25 @@ test('document metadata remains internal and workflow requirements fail closed',
   assert.equal(accountingDenied.statusCode,403);
   const otherAgency = await app.inject({ method:'GET',url:`/v1/claims/${claimB}/documents`,headers:A });
   assert.equal(otherAgency.statusCode,404);
+  const timelinePage = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/activity?limit=1`,headers:A });
+  assert.equal(timelinePage.statusCode,200,timelinePage.body);
+  assert.equal(timelinePage.json().items.length,1);
+  assert.ok(timelinePage.json().nextCursor);
+  assert.match(JSON.parse(Buffer.from(timelinePage.json().nextCursor,'base64url').toString('utf8')).occurredAt,/\.\d{6}Z$/);
+  const timelineNext = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/activity?limit=1&cursor=${encodeURIComponent(timelinePage.json().nextCursor)}`,headers:A });
+  assert.equal(timelineNext.statusCode,200,timelineNext.body);
+  assert.notEqual(timelinePage.json().items[0].id,timelineNext.json().items[0].id);
+  const timelineAll = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/activity?limit=100`,headers:A });
+  assert.equal(timelineAll.statusCode,200,timelineAll.body);
+  assert.ok(timelineAll.json().items.some(event=>event.objectId===document.json().id&&event.eventType==='document.metadata_registered'));
+  for(const event of timelineAll.json().items){
+    assert.equal(Object.hasOwn(event,'changes'),false);
+    assert.equal(Object.hasOwn(event,'actorId'),false);
+  }
+  const timelineScopeDenied = await app.inject({ method:'GET',url:`/v1/claims/${claimA}/activity`,headers:{'x-ocs-demo-actor':'assistant-a'} });
+  assert.equal(timelineScopeDenied.statusCode,404);
+  const timelineAgencyDenied = await app.inject({ method:'GET',url:`/v1/claims/${claimB}/activity`,headers:A });
+  assert.equal(timelineAgencyDenied.statusCode,404);
   const claim = await app.inject({ method:'GET',url:`/v1/claims/${claimA}`,headers:A });
   const transition = await app.inject({ method:'POST',url:`/v1/claims/${claimA}/transitions`,headers:{...withKey(A),'if-match':`"${claim.json().version}"`},payload:{transitionKey:'submit-review'} });
   assert.equal(transition.statusCode,422);
