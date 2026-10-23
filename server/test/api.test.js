@@ -186,6 +186,31 @@ test('task update uses ETags, idempotent writes, allowed states, and audit', asy
   assert.equal(activity.json().items.filter(event=>event.objectId===created.json().id&&event.eventType==='task.updated').length,1);
 });
 
+test('task list filters, paginates, and enforces actor scope', async () => {
+  const taskPayload=(suffix)=>({claimId:claimA,title:`Synthetic task-list-fixture ${suffix}`,assigneeMembershipId:'71111111-1111-4111-8111-aaaaaaaaaaaa',priority:'normal'});
+  for(const suffix of ['older','newer']){
+    const created=await app.inject({method:'POST',url:'/v1/tasks',headers:withKey(A),payload:taskPayload(suffix)});
+    assert.equal(created.statusCode,201,created.body);
+  }
+  const query='q=Synthetic%20task-list-fixture&status=open&claimId='+claimA+'&assigneeMembershipId=71111111-1111-4111-8111-aaaaaaaaaaaa';
+  const first=await app.inject({method:'GET',url:`/v1/tasks?${query}&limit=1`,headers:A});
+  assert.equal(first.statusCode,200,first.body);
+  assert.equal(first.json().items.length,1);
+  assert.ok(first.json().nextCursor);
+  const second=await app.inject({method:'GET',url:`/v1/tasks?${query}&limit=1&cursor=${encodeURIComponent(first.json().nextCursor)}`,headers:A});
+  assert.equal(second.statusCode,200,second.body);
+  assert.equal(second.json().items.length,1);
+  assert.notEqual(first.json().items[0].id,second.json().items[0].id);
+  const scoped=await app.inject({method:'GET',url:'/v1/tasks?q=Synthetic%20task-list-fixture',headers:{'x-ocs-demo-actor':'assistant-a'}});
+  assert.equal(scoped.statusCode,200);
+  assert.equal(scoped.json().items.length,0);
+  const noPermission=await app.inject({method:'GET',url:'/v1/tasks',headers:{'x-ocs-demo-actor':'accounting-a'}});
+  assert.equal(noPermission.statusCode,403);
+  const invalidCursor=Buffer.from(JSON.stringify({updatedAt:'bad-date',id:'bad-id'})).toString('base64url');
+  const invalid=await app.inject({method:'GET',url:`/v1/tasks?cursor=${invalidCursor}`,headers:A});
+  assert.equal(invalid.statusCode,400);
+});
+
 test('document metadata remains internal and workflow requirements fail closed', async () => {
   const document = await app.inject({ method:'POST',url:`/v1/claims/${claimA}/documents`,headers:withKey(A),payload:{fileName:'synthetic-estimate.pdf',mediaType:'application/pdf',documentType:'estimate',classification:'customer_shareable'} });
   assert.equal(document.statusCode,201);

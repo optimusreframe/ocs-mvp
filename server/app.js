@@ -7,10 +7,10 @@ import { demoActorFromRequest } from './actors.js';
 import { assertLoopbackDatabaseUrl, localAppDatabaseUrl } from './db/local-config.js';
 
 const permissions = {
-  agency_admin: ['clients.read','clients.write','claims.read','claims.write','claims.assign','tasks.write','documents.read','documents.write','activity.read'],
-  adjuster: ['clients.read','claims.read','claims.write','claims.assign','tasks.write','documents.read','documents.write','activity.read'],
-  assistant: ['clients.read','claims.read','claims.write','tasks.write','documents.read','documents.write','activity.read'],
-  accounting: ['clients.read','claims.read','tasks.write','documents.read','activity.read'],
+  agency_admin: ['clients.read','clients.write','claims.read','claims.write','claims.assign','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
+  adjuster: ['clients.read','claims.read','claims.write','claims.assign','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
+  assistant: ['clients.read','claims.read','claims.write','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
+  accounting: ['clients.read','claims.read','documents.read','activity.read'],
 };
 
 const uuid = { type: 'string', format: 'uuid' };
@@ -249,6 +249,16 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
       if(!result((await db.query("SELECT id FROM memberships WHERE id=$1 AND status='active'",[request.body.assigneeMembershipId])).rows)) throw fail(404,'Active member not found.');
       const task=result((await db.query(`INSERT INTO tasks(id,agency_id,claim_id,title,assignee_membership_id,due_at,priority,status,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,'open',$8) RETURNING id,claim_id AS "claimId",title,assignee_membership_id AS "assigneeMembershipId",due_at AS "dueAt",priority,status,version,created_at AS "createdAt"`,[id,request.actor.agencyId,request.body.claimId,request.body.title,request.body.assigneeMembershipId,request.body.dueAt??null,request.body.priority,request.actor.id])).rows); await audit(db,request,'task.created','task',id); return task;
     }); return reply.code(outcome.status).send(outcome.body);
+  });
+  app.get('/v1/tasks',{schema:{querystring:object({claimId:uuid,status:{type:'string',enum:['open','in_progress','blocked','done','cancelled']},assigneeMembershipId:uuid,q:{type:'string',maxLength:100},cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'tasks.read')) return;
+    const cursor=decodeCursor(request,request.query.cursor,['updatedAt','id']);
+    if(cursor&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(cursor.updatedAt)||!Number.isFinite(Date.parse(cursor.updatedAt))||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor.id))) throw fail(400,'The cursor is invalid.');
+    return tx(request,async db=>{
+      const rows=(await db.query(`SELECT t.id,t.claim_id AS "claimId",t.title,t.assignee_membership_id AS "assigneeMembershipId",t.due_at AS "dueAt",t.priority,t.status,t.version,t.created_at AS "createdAt",t.updated_at AS "updatedAt" FROM tasks t WHERE ($1::uuid IS NULL OR t.claim_id=$1) AND ($2::text IS NULL OR t.status=$2) AND ($3::uuid IS NULL OR t.assignee_membership_id=$3) AND ($4::text IS NULL OR t.title ILIKE '%'||$4||'%') AND ($5::boolean OR t.assignee_membership_id=$6 OR t.created_by=$7) AND ($8::timestamptz IS NULL OR (t.updated_at,t.id)<($8::timestamptz,$9::uuid)) ORDER BY t.updated_at DESC,t.id DESC LIMIT $10`,[request.query.claimId??null,request.query.status??null,request.query.assigneeMembershipId??null,request.query.q??null,request.actor.role==='agency_admin',request.actor.membershipId,request.actor.id,cursor?.updatedAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const hasMore=rows.length>(request.query.limit??25);if(hasMore)rows.pop();
+      const last=rows.at(-1);return {items:rows.map(({updatedAt,...item})=>item),nextCursor:hasMore&&last?encodeCursor({updatedAt:last.updatedAt.toISOString(),id:last.id}):null};
+    });
   });
   app.patch('/v1/tasks/:taskId',{schema:{params:object({taskId:uuid},['taskId']),body:object({title:{type:'string',minLength:1,maxLength:200},assigneeMembershipId:uuid,dueAt:{type:['string','null'],format:'date-time'},priority:{type:'string',enum:['low','normal','high','urgent']},status:{type:'string',enum:['open','in_progress','blocked','done','cancelled']}})}},async(request,reply)=>{
     if(!requirePermission(request,reply,'tasks.write')) return;
