@@ -35,6 +35,9 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
   if (process.env.OCS_RUNTIME !== 'local-development') throw new Error('This API is restricted to OCS_RUNTIME=local-development.');
   const database = pool ?? new Pool({ connectionString: assertLoopbackDatabaseUrl(localAppDatabaseUrl()).href, max: 5, application_name: 'ocs-local-api' });
   const app = Fastify({ logger: false, genReqId: () => randomUUID(), bodyLimit: 64 * 1024, trustProxy: false });
+  app.addContentTypeParser('application/merge-patch+json', { parseAs: 'string' }, (request, body, done) => {
+    try { done(null, JSON.parse(body)); } catch (error) { done(error); }
+  });
   app.decorate('db', database);
   app.register(helmet, { contentSecurityPolicy: false });
   app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
@@ -240,10 +243,35 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
   app.post('/v1/tasks',{schema:{body:object({claimId:uuid,title:{type:'string',minLength:1,maxLength:200},assigneeMembershipId:uuid,dueAt:{type:['string','null'],format:'date-time'},priority:{type:'string',enum:['low','normal','high','urgent']}},['claimId','title','assigneeMembershipId','priority'])}},async(request,reply)=>{
     if(!requirePermission(request,reply,'tasks.write')) return;
     const id=randomUUID(); const outcome=await idempotentTx(request,'task.create',201,async db=>{
-      if(!result((await db.query('SELECT id FROM claims WHERE id=$1',[request.body.claimId])).rows)) throw fail(404,'Claim not found.');
+      const claim=result((await db.query('SELECT id,assignee_membership_id AS "assigneeMembershipId",created_by AS "createdBy" FROM claims WHERE id=$1',[request.body.claimId])).rows);
+      if(!claim) throw fail(404,'Claim not found.');
+      if(request.actor.role!=='agency_admin'&&claim.assigneeMembershipId!==request.actor.membershipId&&claim.createdBy!==request.actor.id) throw fail(404,'Claim not found.');
       if(!result((await db.query("SELECT id FROM memberships WHERE id=$1 AND status='active'",[request.body.assigneeMembershipId])).rows)) throw fail(404,'Active member not found.');
-      const task=result((await db.query(`INSERT INTO tasks(id,agency_id,claim_id,title,assignee_membership_id,due_at,priority,status,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,'open',$8) RETURNING id,claim_id AS "claimId",title,assignee_membership_id AS "assigneeMembershipId",due_at AS "dueAt",priority,status,version`,[id,request.actor.agencyId,request.body.claimId,request.body.title,request.body.assigneeMembershipId,request.body.dueAt??null,request.body.priority,request.actor.id])).rows); await audit(db,request,'task.created','task',id); return task;
+      const task=result((await db.query(`INSERT INTO tasks(id,agency_id,claim_id,title,assignee_membership_id,due_at,priority,status,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,'open',$8) RETURNING id,claim_id AS "claimId",title,assignee_membership_id AS "assigneeMembershipId",due_at AS "dueAt",priority,status,version,created_at AS "createdAt"`,[id,request.actor.agencyId,request.body.claimId,request.body.title,request.body.assigneeMembershipId,request.body.dueAt??null,request.body.priority,request.actor.id])).rows); await audit(db,request,'task.created','task',id); return task;
     }); return reply.code(outcome.status).send(outcome.body);
+  });
+  app.patch('/v1/tasks/:taskId',{schema:{params:object({taskId:uuid},['taskId']),body:object({title:{type:'string',minLength:1,maxLength:200},assigneeMembershipId:uuid,dueAt:{type:['string','null'],format:'date-time'},priority:{type:'string',enum:['low','normal','high','urgent']},status:{type:'string',enum:['open','in_progress','blocked','done','cancelled']}})}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'tasks.write')) return;
+    const expected=Number(String(request.headers['if-match']??'').replaceAll('"','')); if(!Number.isInteger(expected)) throw fail(400,'If-Match version required.');
+    const outcome=await idempotentTx(request,'task.update',200,async db=>{
+      const current=result((await db.query('SELECT id,status,version,assignee_membership_id AS "assigneeMembershipId",created_by AS "createdBy" FROM tasks WHERE id=$1 FOR UPDATE',[request.params.taskId])).rows);
+      if(!current) throw fail(404,'Task not found.');
+      if(request.actor.role!=='agency_admin'&&current.assigneeMembershipId!==request.actor.membershipId&&current.createdBy!==request.actor.id) throw fail(404,'Task not found.');
+      if(current.version!==expected) throw fail(412,'Task changed; refresh and retry.');
+      const fields=request.body;
+      if(!Object.keys(fields).length) throw fail(400,'At least one field is required.');
+      if(fields.assigneeMembershipId&&!result((await db.query("SELECT id FROM memberships WHERE id=$1 AND status='active'",[fields.assigneeMembershipId])).rows)) throw fail(404,'Active member not found.');
+      if(fields.status&&fields.status!==current.status){
+        const allowed={open:['in_progress','blocked','cancelled'],blocked:['open','in_progress']}[current.status]??[];
+        if(fields.status==='done') throw fail(422,'Task completion is unavailable until checklist preconditions are implemented.');
+        if(!allowed.includes(fields.status)) throw fail(409,'Task status transition is not available from the current state.');
+      }
+      const updated=result((await db.query(`UPDATE tasks SET title=COALESCE($3,title),assignee_membership_id=COALESCE($4,assignee_membership_id),due_at=CASE WHEN $5::boolean THEN $6::timestamptz ELSE due_at END,priority=COALESCE($7,priority),status=COALESCE($8,status),version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING id,claim_id AS "claimId",title,assignee_membership_id AS "assigneeMembershipId",due_at AS "dueAt",priority,status,version,created_at AS "createdAt",updated_at AS "updatedAt"`,[request.params.taskId,expected,fields.title??null,fields.assigneeMembershipId??null,Object.hasOwn(fields,'dueAt'),fields.dueAt??null,fields.priority??null,fields.status??null])).rows);
+      await audit(db,request,'task.updated','task',updated.id,{changedFields:Object.keys(fields),previousStatus:current.status,status:updated.status});
+      return updated;
+    });
+    reply.header('etag',`"${outcome.body.version}"`);
+    return reply.code(outcome.status).send(outcome.body);
   });
   app.post('/v1/claims/:claimId/documents',{schema:{params:object({claimId:uuid},['claimId']),body:object({fileName:{type:'string',minLength:1,maxLength:255},mediaType:{type:'string',minLength:1,maxLength:127},documentType:{type:'string',minLength:1,maxLength:80},byteSize:{type:['integer','null'],minimum:0,maximum:52428800},classification:{type:'string',enum:['internal','customer_shareable','restricted']},policyholderId:{anyOf:[uuid,{type:'null'}]}},['fileName','mediaType','documentType','classification'])}},async(request,reply)=>{
     if(!requirePermission(request,reply,'documents.write')) return;

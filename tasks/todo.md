@@ -88,11 +88,12 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 - [x] Implementar API Fastify local para el slice cliente/propiedad/póliza/claim/asignación/workflow/tarea/metadata documental/auditoría.
 - [x] Añadir pruebas de aislamiento entre agencias, versión optimista, permisos demo y fallos cerrados para docs sin carga/escaneo.
 - [x] Persistir idempotency keys scoped a agencia/actor/operación; replay transaccional, conflicto para payload distinto y prueba concurrente/auditoría.
+- [x] Implementar `PATCH /tasks/{taskId}` con media type merge-patch, ETag, idempotencia, reglas de estado permitidas y auditoría; mantener completion bloqueado sin checklist.
 - [ ] Aprobar retención/minimización de snapshots y agregar limpieza programada antes de usar datos reales.
 - [ ] Reemplazar actor por header de demostración con autenticación real solo después de aprobar ADR y diseño de sesión.
 - [ ] Revisar y aprobar ADR de arquitectura y modelo de datos antes de tratar este esquema como contrato.
 
-**Evidencia del spike:** `npm run db:up`, `npm run db:migrate`, `npm run db:seed`, `npm run test:api` (8/8), `npm run test:domain` (15/15), `npm run build`, HTTP real en loopback para health/401/listado/ID cross-tenant. No se usaron servicios ni datos reales y no hubo publicación.
+**Evidencia del spike:** `npm run db:up`, `npm run db:migrate`, `npm run db:seed`, `npm run test:api` (9/9), `npm run test:domain` (15/15), `npm run build`, HTTP real en loopback para health/401/listado/ID cross-tenant e idempotencia. No se usaron servicios ni datos reales y no hubo publicación.
 
 **Contratos y decisiones:** [`contracts/implementation-status.md`](./contracts/implementation-status.md) registra brechas del runtime vs. OpenAPI; [`adr/README.md`](./adr/README.md) indexa propuestas de arquitectura sin aprobación de producción.
 

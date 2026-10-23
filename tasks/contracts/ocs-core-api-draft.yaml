@@ -161,6 +161,7 @@ paths:
       summary: Update editable claim fields using optimistic concurrency
       parameters:
         - { name: If-Match, in: header, required: true, schema: { type: string }, description: ETag returned by the latest read }
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -242,6 +243,7 @@ paths:
       parameters:
         - { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: If-Match, in: header, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -254,6 +256,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /claims/{claimId}/documents:
     parameters:
       - $ref: '#/components/parameters/ClaimId'
@@ -503,10 +506,11 @@ components:
       allOf:
         - $ref: '#/components/schemas/TaskCreate'
         - type: object
-          required: [id, status, createdAt]
+          required: [id, status, version, createdAt]
           properties:
             id: { type: string, format: uuid }
             status: { type: string, enum: [open, in_progress, blocked, done, cancelled] }
+            version: { type: integer, minimum: 1 }
             createdAt: { type: string, format: date-time }
     TaskUpdate:
       type: object
@@ -517,7 +521,7 @@ components:
         assigneeMembershipId: { type: string, format: uuid }
         dueAt: { type: [string, 'null'], format: date-time }
         priority: { type: string, enum: [low, normal, high, urgent] }
-        status: { type: string, enum: [open, in_progress, blocked, done, cancelled] }
+        status: { type: string, enum: [open, in_progress, blocked, done, cancelled], description: Completion is rejected until configured checklist/preconditions exist; reopening a done task requires a separate permission and reason. }
     DocumentCreate:
       type: object
       additionalProperties: false

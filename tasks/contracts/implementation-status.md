@@ -11,7 +11,7 @@ El OpenAPI en [`ocs-core-api-draft.yaml`](./ocs-core-api-draft.yaml) sigue siend
 | Clientes | `GET/POST /v1/clients`, `GET/PATCH/DELETE /v1/clients/:clientId` | Lista cursor; create/read/edit/soft-delete; ETag; auditoría; Problem Details; aislamiento |
 | Base de claim | `POST /v1/properties`, `POST /v1/policies` | Validación de relaciones dentro del tenant |
 | Claims | `GET/POST /v1/claims`, `GET/PATCH /v1/claims/:claimId`, assignments, transitions | Lista cursor con parties, escrituras con idempotencia, ETag, license gate, workflow y auditoría |
-| Tareas | `POST /v1/tasks` | Creación vinculada a claim/membership |
+| Tareas | `POST /v1/tasks`, `PATCH /v1/tasks/:taskId` | Crear y editar título, asignación, vencimiento, prioridad y estados permitidos; tenant/claim scope en demo, ETag/versionado, idempotencia y auditoría. Completion permanece bloqueado hasta implementar checklist/precondiciones. |
 | Documentos | `POST /v1/claims/:claimId/documents` | Registra metadata `not_uploaded/metadata_only/internal`; sin bytes ni publicación |
 | Actividad | `GET /v1/activity` | Lista cursor dentro del tenant |
 
@@ -22,13 +22,13 @@ El OpenAPI en [`ocs-core-api-draft.yaml`](./ocs-core-api-draft.yaml) sigue siend
 - El body de cliente usa `displayName` en vez de separar nombres del borrador; la forma de identidad/organización del cliente requiere decisión de producto.
 - Crear claim requiere explícitamente `policyholderIds` y `region`, mientras el borrador permite omitir parties y region. Acordar invariantes y actualizar contrato/código juntos.
 - Asignación usa `assigneeMembershipId` y el borrador usa `membershipId`.
-- No hay listing/update/delete para properties, policies o tasks; tampoco historial de transición legible como timeline.
+- No hay listing para tasks ni listing/update/delete para properties y policies; tampoco historial de transición legible como timeline. Las transiciones de tareas siguen incompletas: `done` queda bloqueado mientras no existan checklists/precondiciones, y la matriz propuesta no autoriza reaperturas sin razón/capacidad separada.
 - No hay invitaciones, customer portal, publication endpoint, carga/descarga de archivos, escaneo, storage, OpenAPI formal validation, CORS, CI, observabilidad, backups ni staging.
 - `DELETE /clients/:id` es soft delete lógico, sin restauración ni política aprobada de retención/erasure.
 
 ## Evidencia actual
 
-Las pruebas de `server/test/api.test.js` demuestran únicamente las rutas/escenarios implementados contra fixtures sintéticos locales, incluyendo replay concurrente, rechazo de clave reutilizada con payload distinto, una sola auditoría de creación y rechazo de clave ausente. `npm run test:api` no valida seguridad de una identidad real ni contrato de producción.
+Las pruebas de `server/test/api.test.js` demuestran únicamente las rutas/escenarios implementados contra fixtures sintéticos locales, incluyendo replay concurrente, rechazo de clave reutilizada con payload distinto, una sola auditoría por replay, rechazo de clave ausente, edición de tarea con `application/merge-patch+json`, ETag, transición permitida y denegación fuera del scope de claim/tarea. `npm run test:api` no valida seguridad de una identidad real ni contrato de producción.
 
 ## Próximo trabajo de contrato
 

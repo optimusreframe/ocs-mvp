@@ -156,6 +156,36 @@ test('assignment enforces regional adjuster licensing', async () => {
   assert.equal(response.statusCode,404); // foreign membership is invisible through RLS
 });
 
+test('task update uses ETags, idempotent writes, allowed states, and audit', async () => {
+  const outOfScopeCreate=await app.inject({method:'POST',url:'/v1/tasks',headers:withKey({'x-ocs-demo-actor':'assistant-a'}),payload:{claimId:claimA,title:'Out of scope task',assigneeMembershipId:'71111111-1111-4111-8111-aaaaaaaaaaaa',priority:'normal'}});
+  assert.equal(outOfScopeCreate.statusCode,404);
+  const created=await app.inject({method:'POST',url:'/v1/tasks',headers:withKey(A),payload:{claimId:claimA,title:'Synthetic follow-up',assigneeMembershipId:'71111111-1111-4111-8111-aaaaaaaaaaaa',priority:'normal'}});
+  assert.equal(created.statusCode,201,created.body);
+  assert.equal(created.json().status,'open');
+  assert.equal(created.json().version,1);
+  assert.equal(typeof created.json().createdAt,'string');
+  const outOfScope=await app.inject({method:'PATCH',url:`/v1/tasks/${created.json().id}`,headers:{...withKey({'x-ocs-demo-actor':'assistant-a'}),'if-match':'"1"'},payload:{title:'Out of scope edit'}});
+  assert.equal(outOfScope.statusCode,404);
+  const key=randomUUID();
+  const patchBody={title:'Synthetic follow-up updated',status:'blocked'};
+  const patchHeaders={...withKey(A,key),'if-match':'"1"','content-type':'application/merge-patch+json'};
+  const [updated,replayed]=await Promise.all([
+    app.inject({method:'PATCH',url:`/v1/tasks/${created.json().id}`,headers:patchHeaders,payload:JSON.stringify(patchBody)}),
+    app.inject({method:'PATCH',url:`/v1/tasks/${created.json().id}`,headers:patchHeaders,payload:JSON.stringify(patchBody)}),
+  ]);
+  assert.equal(updated.statusCode,200,updated.body);
+  assert.equal(replayed.statusCode,200,replayed.body);
+  assert.equal(replayed.json().id,updated.json().id);
+  assert.equal(updated.json().status,'blocked');
+  assert.equal(updated.headers.etag,'"2"');
+  const stale=await app.inject({method:'PATCH',url:`/v1/tasks/${created.json().id}`,headers:{...withKey(A),'if-match':'"1"'},payload:{priority:'high'}});
+  assert.equal(stale.statusCode,412);
+  const completion=await app.inject({method:'PATCH',url:`/v1/tasks/${created.json().id}`,headers:{...withKey(A),'if-match':'"2"'},payload:{status:'done'}});
+  assert.equal(completion.statusCode,422);
+  const activity=await app.inject({method:'GET',url:'/v1/activity?limit=100',headers:A});
+  assert.equal(activity.json().items.filter(event=>event.objectId===created.json().id&&event.eventType==='task.updated').length,1);
+});
+
 test('document metadata remains internal and workflow requirements fail closed', async () => {
   const document = await app.inject({ method:'POST',url:`/v1/claims/${claimA}/documents`,headers:withKey(A),payload:{fileName:'synthetic-estimate.pdf',mediaType:'application/pdf',documentType:'estimate',classification:'customer_shareable'} });
   assert.equal(document.statusCode,201);
