@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ocs_local
+      POSTGRES_USER: ocs_admin
+      POSTGRES_PASSWORD: ${OCS_LOCAL_ADMIN_PASSWORD:-local-only-ocs-admin}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ocs_local_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ocs_admin -d ocs_local"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  ocs_local_pgdata:

@@ -4,7 +4,7 @@
 
 **Goal persistente de Codex:** activo · el objetivo de esta tarea está conectado con este programa.
 
-**Estado al 2026-10-23:** Fase 0 completada como demo; Fase 1 activa. La aplicación publicada sigue siendo una demo estática sin backend.
+**Estado al 2026-10-23:** Fase 0 completada como demo; Fase 1 activa. Hay además un spike de API/DB estrictamente local para demostrar controles técnicos; no cierra Fase 1, no es infraestructura de producción y no modifica la demo publicada.
 
 ## Roadmap ejecutivo
 
@@ -73,6 +73,7 @@ Un módulo cuenta como live únicamente cuando:
 | 2026-10-23 | Acceptance pack para el primer vertical slice | [`tasks/acceptance/core-vertical-slice.md`](./tasks/acceptance/core-vertical-slice.md) · commit `119ac0d` | 16 escenarios Given/When/Then para core claim, aislamiento, roles, ETags, idempotencia, documentos, portal, auditoría, fuentes read-only y bloqueo de efectos externos. Especificación futura, no pruebas ejecutadas. | Tras aprobar roles y ADRs, implementar auth/tenant/API y automatizar primero AC-01–AC-11 en staging |
 | 2026-10-23 | Estados e invariantes del dominio | [`tasks/domain-states.md`](./tasks/domain-states.md), [`tasks/domain-model.md`](./tasks/domain-model.md) · commit `119ac0d` | 14 ciclos de vida, transiciones atómicas y catálogo de eventos auditables propuestos; sin máquina de estado implementada y reglas legales/retención abiertas. | Revisar workflow, retención y separación de funciones; luego cerrar Gate 1 y preparar ADRs |
 | 2026-10-20 | Fase 0 · FULL DEMO UI y Dashboard | `ccafd22`; `npm run build`; deploy Pages exitoso; revisión Chrome 1440/1024/768/390/320 | Demo estática; CRUD en navegador, sin persistencia multiusuario ni seguridad real | Fase 1: definir modelo/datos/permisos/primer release |
+| 2026-10-23 | Spike de backend local: PostgreSQL + API core | `npm run db:up`, `npm run db:migrate`, `npm run db:seed`, `npm run test:api` (7/7), `npm run test:domain` (15/15), `npm run build`; archivos [`server/`](./server/) | PostgreSQL en loopback `127.0.0.1:55432`, rol `ocs_app` sin `BYPASSRLS`, RLS forzada en tablas con tenant, fixtures sintéticos y API Fastify solo en `127.0.0.1:4179`. Implementa lectura/creación clientes, propiedades, pólizas, claims; edición optimista, asignación con licencia regional, transición del workflow, tareas, metadata documental interna y auditoría. Los tests demuestran aislamiento A/B, 401/404, versionado y denegación por metadata documental sin carga/escaneo. **No es autenticación real**: el actor se elige con header de demo fijo. No hay portal, storage, uploads, invitaciones, sesión, frontend conectado, CI ni despliegue. Fase 1 sigue sin gate de aprobación; spike no equivale a Fase 3. GitHub Pages no se actualizó. | Mantener local; cerrar decisiones de producto y crear ADRs de tenancy/auth/DB antes de ampliar el core o habilitar cualquier entorno remoto |
 
 ## Siguiente paso concreto
 

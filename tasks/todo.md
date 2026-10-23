@@ -82,6 +82,16 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 - [ ] Contrato de producto revisado y aprobado.
 - [ ] Entidades, permisos, datos sensibles, sources of truth y primer release coherentes.
 
+### Spike de ingeniería local (evidencia técnica; no cierra gates)
+- [x] Arrancar PostgreSQL local enlazado solo a loopback con rol de app `NOBYPASSRLS`.
+- [x] Añadir migración multi-tenant con RLS habilitada y forzada para cada tabla scoped.
+- [x] Implementar API Fastify local para el slice cliente/propiedad/póliza/claim/asignación/workflow/tarea/metadata documental/auditoría.
+- [x] Añadir pruebas de aislamiento entre agencias, versión optimista, permisos demo y fallos cerrados para docs sin carga/escaneo.
+- [ ] Reemplazar actor por header de demostración con autenticación real solo después de aprobar ADR y diseño de sesión.
+- [ ] Revisar y aprobar ADR de arquitectura y modelo de datos antes de tratar este esquema como contrato.
+
+**Evidencia del spike:** `npm run db:up`, `npm run db:migrate`, `npm run db:seed`, `npm run test:api` (7/7), `npm run test:domain` (15/15), `npm run build`. No se usaron servicios ni datos reales y no hubo publicación.
+
 ## Phase 2 — Architecture and threat model (blocked by Phase 1 gate, not started)
 
 **Preparación:** threat model inicial en [`threat-model.md`](./threat-model.md). Ninguna mitigación se considera implementada y el gate de Fase 1 sigue pendiente.
