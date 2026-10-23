@@ -7,10 +7,10 @@ import { demoActorFromRequest } from './actors.js';
 import { assertLoopbackDatabaseUrl, localAppDatabaseUrl } from './db/local-config.js';
 
 const permissions = {
-  agency_admin: ['clients.read','clients.write','claims.read','claims.write','claims.assign','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
+  agency_admin: ['clients.read','clients.write','claims.read','claims.write','claims.assign','tasks.read','tasks.write','documents.read','documents.write','activity.read','audit.read_all'],
   adjuster: ['clients.read','claims.read','claims.write','claims.assign','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
   assistant: ['clients.read','claims.read','claims.write','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
-  accounting: ['clients.read','claims.read','activity.read'],
+  accounting: ['clients.read'],
 };
 
 const uuid = { type: 'string', format: 'uuid' };
@@ -394,11 +394,11 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
     }); return reply.code(outcome.status).send(outcome.body);
   });
   app.get('/v1/activity',{schema:{querystring:object({cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
-    if(!requirePermission(request,reply,'activity.read')) return;
+    if(!requirePermission(request,reply,'audit.read_all')) return;
     const cursor=decodeCursor(request,request.query.cursor,['occurredAt','id']);
     if(cursor&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.occurredAt)||!Number.isFinite(Date.parse(cursor.occurredAt))||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor.id))) throw fail(400,'The cursor is invalid.');
     return tx(request,async db=>{
-      const rows=(await db.query(`SELECT id,event_type AS "eventType",object_type AS "objectType",object_id AS "objectId",result,to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "occurredAt",changes FROM audit_events WHERE ($1::timestamptz IS NULL OR (occurred_at,id)<($1::timestamptz,$2::uuid)) ORDER BY occurred_at DESC,id DESC LIMIT $3`,[cursor?.occurredAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const rows=(await db.query(`SELECT id,event_type AS "eventType",object_type AS "objectType",object_id AS "objectId",result,to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "occurredAt" FROM audit_events WHERE ($1::timestamptz IS NULL OR (occurred_at,id)<($1::timestamptz,$2::uuid)) ORDER BY occurred_at DESC,id DESC LIMIT $3`,[cursor?.occurredAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
       const hasMore=rows.length>(request.query.limit??25);if(hasMore)rows.pop();const last=rows.at(-1);
       return {items:rows,nextCursor:hasMore&&last?encodeCursor({occurredAt:last.occurredAt,id:last.id}):null};
     });

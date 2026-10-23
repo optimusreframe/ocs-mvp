@@ -95,6 +95,7 @@ Mantener los estados y evidencias alineados con [`../OCS_LIVE_PROGRAM.md`](../OC
 - [x] Completar slice de policies: lista/lectura/edición versionada, archive/reactivate, constraint de fechas, auditoría minimizada e idempotencia; policy number solo se admite como write-only.
 - [x] Completar lectura de metadata documental: listado filtrado/paginado con scope de claim, detalle con ETag y pruebas de no exposición de contenido/URL; Accounting sin permiso de lectura.
 - [x] Añadir timeline minimizado por claim: eventos de claim/tarea/documento vinculados, cursor preciso, scope por asignado/creador/Admin y sin datos de cambios o actor.
+- [x] Restringir auditoría global a Admin con resumen minimizado; Accounting no accede a claims ni auditoría; alinear el esquema OpenAPI con respuesta/cursor del runtime.
 - [ ] Aprobar retención/minimización de snapshots y agregar limpieza programada antes de usar datos reales.
 - [ ] Reemplazar actor por header de demostración con autenticación real solo después de aprobar ADR y diseño de sesión.
 - [ ] Revisar y aprobar ADR de arquitectura y modelo de datos antes de tratar este esquema como contrato.

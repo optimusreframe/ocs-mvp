@@ -30,6 +30,8 @@
 | Claim · crear/editar | A | A | A por policy | — | — | — | — |
 | Claim · asignar/cambiar etapa/cerrar | A² | A asignado | A por policy | — | — | — | — |
 | Task · ver/crear/editar | A | A alcance | A alcance | — | — | — | — |
+| Activity timeline · leer por claim | A¹ | R scope asignado/creador | R scope definido por Admin | — | — | — | — |
+| Audit summary · lectura global del tenant | A¹ metadatos minimizados | — | — | — | — | — | — |
 | Workflow · configurar/publicar versión | A¹ | — | — | — | — | — | — |
 | Documento interno · leer/descargar | A² | R necesidad | R necesidad | — | — | — | — |
 | Documento · registrar nueva versión | A | A | A por policy | — | — | — | — |

@@ -90,6 +90,24 @@ test('a permitted demo actor can create a tenant-scoped claim and audit it atomi
   assert.equal(forbidden.statusCode,403);
 });
 
+test('global audit summaries are admin-only and omit change payloads', async () => {
+  const admin=await app.inject({method:'GET',url:'/v1/activity?limit=10',headers:A});
+  assert.equal(admin.statusCode,200,admin.body);
+  assert.ok(admin.json().items.length>0);
+  assert.ok(admin.json().items.some(event=>event.eventType==='claim.created'));
+  for(const event of admin.json().items){
+    assert.equal(Object.hasOwn(event,'changes'),false);
+    assert.equal(Object.hasOwn(event,'actorId'),false);
+    assert.equal(typeof event.eventType,'string');
+  }
+  const adjuster=await app.inject({method:'GET',url:'/v1/activity',headers:{'x-ocs-demo-actor':'adjuster-a'}});
+  assert.equal(adjuster.statusCode,403);
+  const accounting=await app.inject({method:'GET',url:'/v1/activity',headers:{'x-ocs-demo-actor':'accounting-a'}});
+  assert.equal(accounting.statusCode,403);
+  const accountingClaims=await app.inject({method:'GET',url:'/v1/claims',headers:{'x-ocs-demo-actor':'accounting-a'}});
+  assert.equal(accountingClaims.statusCode,403);
+});
+
 test('client CRUD is tenant-scoped, versioned, audited, and soft deletion is hidden', async () => {
   const createKey=randomUUID();
   const createPayload={displayName:'Synthetic CRUD Client · TEST'};
