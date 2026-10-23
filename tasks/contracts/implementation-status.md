@@ -13,7 +13,7 @@ El OpenAPI en [`ocs-core-api-draft.yaml`](./ocs-core-api-draft.yaml) sigue siend
 | Pólizas | `GET/POST /v1/policies`, `GET/PATCH /v1/policies/:policyId` | Filtros/paginación cursor, lectura con ETag, edición optimista, archivado/reactivación e idempotencia; `policyNumber` es write-only y nunca se devuelve ni se guarda en valores de auditoría. |
 | Claims | `GET/POST /v1/claims`, `GET/PATCH /v1/claims/:claimId`, assignments, transitions | Lista cursor con parties, escrituras con idempotencia, ETag, license gate, workflow y auditoría |
 | Tareas | `GET/POST /v1/tasks`, `GET/PATCH /v1/tasks/:taskId` | Listado filtrado por claim/status/assignee/texto con cursor y scope Admin/creador/asignado; lectura individual con ETag y mismo scope; crear y editar título, asignación, vencimiento, prioridad y estados permitidos; idempotencia y auditoría. Completion permanece bloqueado hasta implementar checklist/precondiciones. |
-| Documentos | `POST /v1/claims/:claimId/documents` | Registra metadata `not_uploaded/metadata_only/internal`; sin bytes ni publicación |
+| Documentos | `GET/POST /v1/claims/:claimId/documents`, `GET /v1/claims/:claimId/documents/:documentId` | Lista con filtro/cursor y lee metadata dentro del scope de claim; crea metadata `not_uploaded/metadata_only/internal`; ETag por versión/revisión de visibilidad; sin bytes, URL ni publicación. Accounting queda sin permiso de lectura conforme a la matriz. |
 | Actividad | `GET /v1/activity` | Lista cursor dentro del tenant |
 
 ## Brechas bloqueantes conocidas
@@ -29,13 +29,13 @@ El OpenAPI en [`ocs-core-api-draft.yaml`](./ocs-core-api-draft.yaml) sigue siend
 
 ## Evidencia actual
 
-Las pruebas de `server/test/api.test.js` demuestran únicamente las rutas/escenarios implementados contra fixtures sintéticos locales, incluyendo replay concurrente, rechazo de clave reutilizada con payload distinto, una sola auditoría por replay, rechazo de clave ausente, edición de tarea con `application/merge-patch+json`, ETag, lectura individual, transición permitida, filtros/paginación por cursor de tareas/properties/policies, archivado/reactivación versionados, constraint de fechas y denegación fuera del scope de claim/tarea. También comprueban que policyNumber no sale en create/read/update ni en valores de auditoría. `npm run test:api` no valida seguridad de una identidad real ni contrato de producción.
+Las pruebas de `server/test/api.test.js` demuestran únicamente las rutas/escenarios implementados contra fixtures sintéticos locales, incluyendo replay concurrente, rechazo de clave reutilizada con payload distinto, una sola auditoría por replay, rechazo de clave ausente, edición de tarea con `application/merge-patch+json`, ETag, lectura individual, transición permitida, filtros/paginación por cursor de tareas/properties/policies/documentos, archivado/reactivación versionados, constraint de fechas y denegación fuera del scope de claim/tarea/documento. También comprueban que policyNumber no sale en create/read/update ni en valores de auditoría y que el detalle de documentos nunca contiene bytes ni URL. `npm run test:api` no valida seguridad de una identidad real ni contrato de producción.
 
 ## Próximo trabajo de contrato
 
 1. Acordar definición y ciclo de vida de cliente/policyholder y estados de baja.
 2. Aprobar scope, expiración, minimización/redacción de respuestas y job de limpieza de idempotencia antes de usar datos reales o prometer retry en producción.
-3. Llevar schemas de runtime y OpenAPI a una fuente compartida o agregar contract tests que validen ejemplos y códigos.
+3. Llevar schemas de runtime y OpenAPI a una fuente compartida o agregar contract tests que validen ejemplos y códigos; las rutas de metadata documental están alineadas en esta fase local.
 4. Completar rutas de core que decida Gate 1 y cubrir cada operación negativa/positiva.
 
 La paginación actual usa cursores base64url opacos en forma, pero **no firmados**; deben considerarse entrada no confiable y solo sirven para posición/order, nunca autorización. Las listas por timestamp conservan precisión de microsegundos de PostgreSQL en el cursor para evitar saltos entre páginas; cursor malformed devuelve 400. Paginación y `application/problem+json` tienen pruebas de integración local. La fuente del API sigue duplicada entre OpenAPI y Fastify; esto es deuda de contrato conocida, no se afirma compatibilidad total.

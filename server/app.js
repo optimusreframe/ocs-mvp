@@ -10,12 +10,13 @@ const permissions = {
   agency_admin: ['clients.read','clients.write','claims.read','claims.write','claims.assign','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
   adjuster: ['clients.read','claims.read','claims.write','claims.assign','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
   assistant: ['clients.read','claims.read','claims.write','tasks.read','tasks.write','documents.read','documents.write','activity.read'],
-  accounting: ['clients.read','claims.read','documents.read','activity.read'],
+  accounting: ['clients.read','claims.read','activity.read'],
 };
 
 const uuid = { type: 'string', format: 'uuid' };
 const object = (properties, required = []) => ({ type: 'object', additionalProperties: false, properties, required });
 const result = (rows) => rows[0] ?? null;
+const canReadClaimInDemoScope = (actor, claim) => actor.role==='agency_admin'||claim.assigneeMembershipId===actor.membershipId||claim.createdBy===actor.id;
 const problem = (request, status, title, detail) => ({
   type: 'about:blank', title, status, ...(detail ? { detail } : {}), traceId: request.id,
 });
@@ -161,7 +162,31 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
       if(!result((await db.query("SELECT id FROM clients WHERE id=$1 AND status='active'",[request.body.clientId])).rows)) throw fail(404,'Client not found.');
       const created=result((await db.query(`INSERT INTO properties(id,agency_id,client_id,address_line1,city,region,postal_code,status) VALUES($1,$2,$3,$4,$5,$6,$7,'active') RETURNING id,client_id AS "clientId",address_line1 AS "addressLine1",city,region,postal_code AS "postalCode",status,version,created_at AS "createdAt",updated_at AS "updatedAt"`,[id,request.actor.agencyId,request.body.clientId,request.body.addressLine1,request.body.city,request.body.region,request.body.postalCode])).rows);
       await audit(db,request,'property.created','property',id); return created;
-    }); return reply.code(outcome.status).send(outcome.body);
+    });
+    reply.header('etag',`"${outcome.body.version}"`);
+    return reply.code(outcome.status).send(outcome.body);
+  });
+  app.get('/v1/claims/:claimId/documents',{schema:{params:object({claimId:uuid},['claimId']),querystring:object({documentType:{type:'string',maxLength:80},status:{type:'string',enum:['metadata_only','quarantined','available_internal','archived']},classification:{type:'string',enum:['internal','customer_shareable','restricted']},q:{type:'string',maxLength:100},cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'documents.read'))return;
+    const cursor=decodeCursor(request,request.query.cursor,['createdAt','id']);
+    if(cursor&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.createdAt)||!Number.isFinite(Date.parse(cursor.createdAt))||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor.id)))throw fail(400,'The cursor is invalid.');
+    return tx(request,async db=>{
+      const claim=result((await db.query('SELECT id,assignee_membership_id AS "assigneeMembershipId",created_by AS "createdBy" FROM claims WHERE id=$1',[request.params.claimId])).rows);
+      if(!claim||!canReadClaimInDemoScope(request.actor,claim))throw fail(404,'Claim not found.');
+      const rows=(await db.query(`SELECT d.id,d.claim_id AS "claimId",d.document_type AS "documentType",d.file_name AS "fileName",d.media_type AS "mediaType",d.byte_size AS "byteSize",d.classification,d.scan_status AS "scanStatus",d.status,d.visibility,d.content_version AS version,d.visibility_revision AS "visibilityRevision",d.created_at AS "createdAt",to_char(d.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorCreatedAt" FROM documents d WHERE d.claim_id=$1 AND ($2::text IS NULL OR d.document_type=$2) AND ($3::text IS NULL OR d.status=$3) AND ($4::text IS NULL OR d.classification=$4) AND ($5::text IS NULL OR d.file_name ILIKE '%'||$5||'%') AND ($6::timestamptz IS NULL OR (d.created_at,d.id)<($6::timestamptz,$7::uuid)) ORDER BY d.created_at DESC,d.id DESC LIMIT $8`,[request.params.claimId,request.query.documentType??null,request.query.status??null,request.query.classification??null,request.query.q??null,cursor?.createdAt??null,cursor?.id??null,(request.query.limit??25)+1])).rows;
+      const hasMore=rows.length>(request.query.limit??25);if(hasMore)rows.pop();
+      const last=rows.at(-1);return {items:rows.map(({cursorCreatedAt,...item})=>item),nextCursor:hasMore&&last?encodeCursor({createdAt:last.cursorCreatedAt,id:last.id}):null};
+    });
+  });
+  app.get('/v1/claims/:claimId/documents/:documentId',{schema:{params:object({claimId:uuid,documentId:uuid},['claimId','documentId'])}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'documents.read'))return;
+    const document=await tx(request,async db=>{
+      const row=result((await db.query(`SELECT d.id,d.claim_id AS "claimId",c.assignee_membership_id AS "assigneeMembershipId",c.created_by AS "claimCreatedBy",d.document_type AS "documentType",d.file_name AS "fileName",d.media_type AS "mediaType",d.byte_size AS "byteSize",d.classification,d.scan_status AS "scanStatus",d.status,d.visibility,d.content_version AS version,d.visibility_revision AS "visibilityRevision",d.created_at AS "createdAt",d.updated_at AS "updatedAt" FROM documents d JOIN claims c ON c.agency_id=d.agency_id AND c.id=d.claim_id WHERE d.claim_id=$1 AND d.id=$2`,[request.params.claimId,request.params.documentId])).rows);
+      if(!row||!canReadClaimInDemoScope(request.actor,{assigneeMembershipId:row.assigneeMembershipId,createdBy:row.claimCreatedBy}))throw fail(404,'Document not found.');
+      const {assigneeMembershipId,claimCreatedBy,...visible}=row;return visible;
+    });
+    reply.header('etag',`"${document.version}-${document.visibilityRevision}"`);
+    return document;
   });
   app.get('/v1/properties',{schema:{querystring:object({clientId:uuid,region:{type:'string',pattern:'^[A-Z]{2}$'},status:{type:'string',enum:['active','archived']},q:{type:'string',maxLength:100},cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{
     if(!requirePermission(request,reply,'clients.read')) return;
@@ -353,7 +378,7 @@ export function buildApp({ pool, resolveActor = demoActorFromRequest } = {}) {
     const id=randomUUID(); const outcome=await idempotentTx(request,'document.metadata.create',201,async db=>{
       if(!result((await db.query('SELECT id FROM claims WHERE id=$1',[request.params.claimId])).rows)) throw fail(404,'Claim not found.');
       if(request.body.policyholderId&&!result((await db.query('SELECT 1 FROM claim_policyholders WHERE claim_id=$1 AND policyholder_id=$2',[request.params.claimId,request.body.policyholderId])).rows)) throw fail(404,'Policyholder not linked to claim.');
-      const row=result((await db.query(`INSERT INTO documents(id,agency_id,claim_id,document_type,file_name,media_type,byte_size,classification,scan_status,status,visibility,policyholder_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'not_uploaded','metadata_only','internal',$9,$10) RETURNING id,claim_id AS "claimId",document_type AS "documentType",file_name AS "fileName",media_type AS "mediaType",byte_size AS "byteSize",classification,scan_status AS "scanStatus",status,visibility`,[id,request.actor.agencyId,request.params.claimId,request.body.documentType,request.body.fileName,request.body.mediaType,request.body.byteSize??null,request.body.classification,request.body.policyholderId??null,request.actor.id])).rows); await audit(db,request,'document.metadata_registered','document',id,{status:'metadata_only',visibility:'internal'}); return row;
+      const row=result((await db.query(`INSERT INTO documents(id,agency_id,claim_id,document_type,file_name,media_type,byte_size,classification,scan_status,status,visibility,policyholder_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'not_uploaded','metadata_only','internal',$9,$10) RETURNING id,claim_id AS "claimId",document_type AS "documentType",file_name AS "fileName",media_type AS "mediaType",byte_size AS "byteSize",classification,scan_status AS "scanStatus",status,visibility,content_version AS version,visibility_revision AS "visibilityRevision",created_at AS "createdAt",updated_at AS "updatedAt"`,[id,request.actor.agencyId,request.params.claimId,request.body.documentType,request.body.fileName,request.body.mediaType,request.body.byteSize??null,request.body.classification,request.body.policyholderId??null,request.actor.id])).rows); await audit(db,request,'document.metadata_registered','document',id,{status:'metadata_only',visibility:'internal'}); return row;
     }); return reply.code(outcome.status).send(outcome.body);
   });
   app.get('/v1/activity',{schema:{querystring:object({cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}})}},async(request,reply)=>{

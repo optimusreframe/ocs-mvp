@@ -382,6 +382,22 @@ paths:
   /claims/{claimId}/documents:
     parameters:
       - $ref: '#/components/parameters/ClaimId'
+    get:
+      tags: [Documents]
+      operationId: listClaimDocumentMetadata
+      summary: List document metadata visible in the current claim scope
+      description: Returns metadata only. Demo runtime scope allows the agency admin or the assigned/creating actor. No file bytes or links are returned.
+      parameters:
+        - { name: documentType, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: status, in: query, schema: { type: string, enum: [metadata_only, quarantined, available_internal, archived] } }
+        - { name: classification, in: query, schema: { type: string, enum: [internal, customer_shareable, restricted] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 500 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200': { description: Metadata page, content: { application/json: { schema: { $ref: '#/components/schemas/DocumentPage' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [Documents]
       operationId: createClaimDocumentMetadata
@@ -397,6 +413,19 @@ paths:
       responses:
         '201': { description: Metadata created, content: { application/json: { schema: { $ref: '#/components/schemas/Document' } } }}
         '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /claims/{claimId}/documents/{documentId}:
+    get:
+      tags: [Documents]
+      operationId: getClaimDocumentMetadata
+      summary: Read one document metadata record in the current claim scope
+      description: Returns metadata only, with an ETag based on content version and visibility revision. Does not download or stream file content.
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+        - { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Metadata record, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Document' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /claims/{claimId}/documents/{documentId}/publication:
@@ -699,22 +728,40 @@ components:
     DocumentCreate:
       type: object
       additionalProperties: false
-      required: [fileName, mediaType, classification]
+      required: [fileName, mediaType, documentType, classification]
       properties:
         fileName: { type: string, minLength: 1, maxLength: 255 }
-        mediaType: { type: string, maxLength: 127 }
-        byteSize: { type: integer, minimum: 0, maximum: 52428800 }
+        mediaType: { type: string, minLength: 1, maxLength: 127 }
+        documentType: { type: string, minLength: 1, maxLength: 80 }
+        byteSize: { type: [integer, 'null'], minimum: 0, maximum: 52428800 }
         classification: { type: string, enum: [internal, customer_shareable, restricted] }
+        policyholderId: { type: [string, 'null'], format: uuid }
     Document:
-      allOf:
-        - $ref: '#/components/schemas/DocumentCreate'
-        - type: object
-          required: [id, version, visibility, createdAt]
-          properties:
-            id: { type: string, format: uuid }
-            version: { type: integer, minimum: 1 }
-            visibility: { type: string, enum: [internal, customer] }
-            createdAt: { type: string, format: date-time }
+      type: object
+      additionalProperties: false
+      required: [id, claimId, documentType, fileName, mediaType, byteSize, classification, scanStatus, status, visibility, version, visibilityRevision, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        claimId: { type: string, format: uuid }
+        documentType: { type: string, maxLength: 80 }
+        fileName: { type: string, maxLength: 255 }
+        mediaType: { type: string, maxLength: 127 }
+        byteSize: { type: [integer, 'null'] }
+        classification: { type: string, enum: [internal, customer_shareable, restricted] }
+        scanStatus: { type: string, enum: [not_uploaded, pending, clean, rejected] }
+        status: { type: string, enum: [metadata_only, quarantined, available_internal, archived] }
+        visibility: { type: string, enum: [internal, customer] }
+        version: { type: integer, minimum: 1 }
+        visibilityRevision: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    DocumentPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Document' } }
+        nextCursor: { type: [string, 'null'] }
     PublicationRequest:
       type: object
       additionalProperties: false
