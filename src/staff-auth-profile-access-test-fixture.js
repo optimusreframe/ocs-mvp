@@ -1,0 +1,1 @@
+export const profileAccessCapabilities=(role,capabilities=['clients.read'])=>({role,capabilities,accessPolicyVersion:0,accessPolicy:{clientScope:'assigned_or_created',claimScope:'assigned_or_created',taskScope:'assigned_or_created',clientContactVisibility:'hidden',mortgageVisibility:'hidden',documentAccess:'standard_only',noteAccess:'standard_only'}});

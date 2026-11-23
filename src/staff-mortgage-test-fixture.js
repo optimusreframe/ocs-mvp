@@ -1,0 +1,21 @@
+import{initializeTaskMutationContext}from'./staff-task-mutation-scope-test-fixture.js';
+import {relationshipRestorePending} from './staff-relationship-restore-state.js';
+import {staffNotesMutationPending} from './staff-notes-state.js';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {createStaffMortgageContext,staffMortgageContextIsCurrent,clearStaffMortgageProjections} from './staff-mortgage-context.js';
+const source=readFileSync(new URL('./full-demo.js',import.meta.url),'utf8');
+const pick=name=>{const match=source.match(new RegExp('(?:async )?function '+name+'\\([^]*?(?=\\n(?:async )?function )'));assert.ok(match,name);return match[0]};
+const old={id:'synthetic-mortgage',version:1,lenderName:'Synthetic lender',status:'active'};
+const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return{promise,resolve,reject}};
+const fail=status=>Object.assign(Error(`Synthetic ${status}`),{status});
+function setup({factory,read,inspect}={}){
+ const calls={reads:0,writes:0,clears:0,renders:0};
+ const api={async readMortgages(...args){calls.reads++;calls.args=args;return read?read(...args):{items:[old],nextCursor:'next'}},async updateMortgage(){calls.writes++;return old},async createMortgage(){calls.writes++;return old}};
+ const ctx={relationshipRestorePending,staffRelationshipRestoreBusy:false,staffRelationshipRestoreConfirmation:null,staffRelationshipRestoreResult:null,staffRelationshipRestoreReadBlocked:false,staffRelationshipRestoreToken:null,staffNotesMutationPending,staffNotesSaving:false,staffNotesDraft:null,staffClaimsSaving:false,staffClaimEditAttempt:null,staffClientSaving:false,staffClientUpdateAttempt:null,staffWorkflowMutation:false,staffClaimMutationRetry:null,currentStaffAuthGateContext:()=>ctx,retryableMutationOutcome:error=>!Number.isInteger(error.status)||error.status===408||error.status===429||error.status>=500,createStaffMortgageContext,staffMortgageContextIsCurrent,clearStaffMortgageProjections,staffClientProfile:{id:'synthetic-client'},staffClaimsSelectedClientId:'synthetic-client',staffClaimsRequestedClaimId:'synthetic-claim',staffClaimsGeneration:1,staffClientGeneration:1,staffClientRecordsGeneration:1,staffCapabilitiesVerified:true,staffClientCanWrite:true,staffClientRecords:{accessPolicy:{mortgageVisibility:'visible'},properties:{items:[{id:'property'},{id:'other'}]}},staffMortgageRecords:{property:{items:[old],status:'active',nextCursor:'next',form:null},other:{items:[old],form:{lenderName:'Synthetic other'}}},staffMortgageRequests:new Map(),staffMortgageRequestSequence:0,staffAuthSession:{snapshot:{mode:'workspace-unavailable',selectedAgency:{agencyId:'synthetic-agency',membershipId:'actor-a',role:'adjuster'}},async inspect(){await inspect?.(ctx)}},renderStaffAuthGate(){calls.renders++},staffClaimsClientForSession:factory|| (async()=>api),clearStaffClaimsWorkspace(){calls.clears++;ctx.staffClaimsGeneration++;ctx.staffClientProfile=null;ctx.staffMortgageRecords={};ctx.staffMortgageRequests.clear()},FormData:class{get(name){return name==='lenderName'?'Synthetic new':null}},crypto:{randomUUID:()=> 'synthetic-key'},window:{confirm:()=>true}};
+ initializeTaskMutationContext(ctx);vm.createContext(ctx);const mutationSource=readFileSync(new URL('./staff-mortgage-mutations.js',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace(/export /g,'');vm.runInContext(mutationSource+`;globalThis.staffClaimMutationHelpers={bindStaffMortgageForm,openStaffMortgageFormWithContext,saveStaffMortgageWithContext,changeStaffMortgageStatusWithContext,retryStaffMortgageMutation,closeStaffMortgageForm,guardStaffMortgageAction,captureStaffMortgageDraft}`,ctx);vm.runInContext(['currentStaffMortgageContext','staffMortgageContextCurrent','loadStaffPropertyMortgages','loadMoreStaffPropertyMortgages','openStaffMortgageForm','saveStaffMortgage','changeStaffMortgageStatus'].map(pick).join('\n'),ctx);
+ return{ctx,calls,api,load:options=>ctx.loadStaffPropertyMortgages('property',options),form:{reportValidity:()=>true,dataset:{mortgageId:old.id,version:'1'}}};
+}
+const bindStaffMortgageForm=(context,...args)=>context.staffClaimMutationHelpers.bindStaffMortgageForm(context,...args);
+export {setup,deferred,fail,old,bindStaffMortgageForm};

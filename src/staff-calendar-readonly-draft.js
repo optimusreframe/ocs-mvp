@@ -1,0 +1,20 @@
+import{bindStaffSourceLanguage}from'./staff-source-language.js';
+import{captureCalendarMutationFocus}from'./calendar-mutation-focus.js';
+const copy={heading:['Borrador de cita conservado','Retained appointment draft'],notice:['La escritura no está disponible. Este borrador se conserva solo en esta pestaña. Consultar otro rango no lo guarda.','Writing is unavailable. This draft is kept only in this tab. Reading another range does not save it.'],hide:['Ocultar borrador conservado','Hide retained draft'],show:['Mostrar borrador conservado','Show retained draft'],title:['Título','Title'],eventType:['Tipo de cita','Appointment type'],startsAt:['Inicio','Start'],endsAt:['Fin','End'],description:['Descripción','Description'],location:['Ubicación','Location']};
+// Visibility changes only: never discard a draft, mutate an attempt, or touch storage.
+export function renderStaffCalendarReadonlyDraft(context,doc=globalThis.document){
+ const core=context.staffClaimDetailReadIdentity,auth=context.staffAuthSession?.snapshot,agency=auth?.selectedAgency;
+ const draft=context.staffCalendarFormDraft,editing=context.staffCalendarEditing,open=context.staffCalendarFormOpen;
+ if(!doc||!core?.current()||!auth||!context.staffCapabilitiesVerified||!context.staffCalendarRead||context.staffCalendarWrite||!open&&!draft&&!editing)return null;
+ const identity={agencyId:agency?.agencyId,membershipId:agency?.membershipId,role:agency?.role},claim=context.staffClaimsDetail?.id,version=context.staffClaimsDetail?.version,claimsGeneration=context.staffClaimsGeneration,generation=context.staffCalendarGeneration,mutation=context.staffCalendarMutationGeneration,eventVersion=editing?.version,pending=context.staffCalendarPendingMutation;
+ const owner=()=>Boolean(core.current()&&context.staffClaimDetailReadIdentity===core&&context.staffAuthSession?.snapshot===auth&&auth.selectedAgency===agency&&Object.keys(identity).every(k=>identity[k]&&agency[k]===identity[k])&&context.staffClaimsDetail?.id===claim&&context.staffClaimsDetail?.version===version&&context.staffClaimsGeneration===claimsGeneration&&context.staffCalendarGeneration===generation&&context.staffCalendarMutationGeneration===mutation&&context.staffCalendarFormDraft===draft&&context.staffCalendarEditing===editing&&editing?.version===eventVersion&&context.staffCalendarPendingMutation===pending&&context.staffCapabilitiesVerified&&context.staffCalendarRead&&!context.staffCalendarWrite);
+ const section=doc.createElement('section');section.className='ocs-staff-calendar-readonly-draft';section.dataset.calendarReadonlyDraft='';section.setAttribute('data-portal-translate','off');
+ const bind=bindStaffSourceLanguage(section,()=>owner()&&context.staffCalendarFormOpen===open,doc),label=(node,key)=>bind(node,lang=>copy[key][lang==='es'?0:1]);
+ const heading=doc.createElement('h3');label(heading,'heading');const note=doc.createElement('p');label(note,'notice');section.append(heading,note);
+ if(open){const fields=doc.createElement('dl');for(const key of['title','eventType','startsAt','endsAt','description','location']){const term=doc.createElement('dt');label(term,key);const value=doc.createElement('dd');value.setAttribute('data-ocs-locale-preserve','');value.setAttribute('data-portal-translate','off');let fallback=editing?.[key]??'';if((key==='startsAt'||key==='endsAt')&&fallback&&typeof context.staffCalendarInputValue==='function')fallback=context.staffCalendarInputValue(fallback);value.textContent=String(draft?.[key]??fallback);fields.append(term,value)}section.append(fields)}
+ const toggle=doc.createElement('button');toggle.type='button';toggle.className='btn sm';toggle.dataset.calendarFocusKey='readonly:toggle';label(toggle,open?'hide':'show');toggle.addEventListener('click',()=>{
+  if(toggle.isConnected===false||toggle.disabled||!owner()||context.staffCalendarFormOpen!==open)return false;
+  const focus=captureCalendarMutationFocus(doc,owner,{origin:toggle,targetKey:'readonly:toggle'});
+  try{context.staffCalendarFormOpen=!open;context.renderStaffAuthGate();focus.restore();return true}finally{focus.dispose()}
+ });section.append(toggle);return section;
+}

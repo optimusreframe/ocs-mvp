@@ -1,0 +1,3 @@
+import {randomUUID} from 'node:crypto';
+export async function readClientUpdateIntent(db,actor,keyHash){return(await db.query('SELECT id,client_id AS "clientId",expected_version AS version,state,request_hash AS "requestHash" FROM client_update_intents WHERE agency_id=$1 AND actor_id=$2 AND key_hash=$3',[actor.agencyId,actor.id,keyHash])).rows[0]??null}
+export async function sealClientUpdateIntent(db,actor,{keyHash,clientId,version,state,requestHash=null}){const id=randomUUID();await db.query('INSERT INTO client_update_intents(id,agency_id,actor_id,key_hash,client_id,expected_version,state,request_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,actor.agencyId,actor.id,keyHash,clientId,version,state,requestHash]);return id}

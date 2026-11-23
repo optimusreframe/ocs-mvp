@@ -1,0 +1,58 @@
+import{createTaskOperationBarrier}from'./task-operation-barrier.js';
+import{createTaskWriteJournal,taskWriteFieldsDigest}from'./task-write-journal.js';
+const kindOf=a=>a.kind==='task.reopen'?'reopen':a.kind==='task.checklist.update'?'checklist-update':'update';
+const refs=a=>({kind:kindOf(a),version:a.version,itemId:a.itemId??null});
+const fail=(status,code)=>Object.assign(Error('El cambio requiere revisar el acceso y los datos actuales.'),{status,code});
+export function createInboxTaskWriteRecovery({state,client,currentContext,isCurrentContext,render,onDenied,onResolved,onWriteDenied=()=>{},getStorage,onFocus=()=>{}}){
+ const options={getContext:currentContext,...(getStorage?{getStorage}:{})},journal=createTaskWriteJournal(options),lease=createTaskOperationBarrier(options),creations=new Map();let review=null,memory=null,authorized=null,busy=false,message='',proof=null,owner=null,epoch=0,focusKind=null,focusKey=null;
+ function identity(){const auth=currentContext(),a=auth?.selectedAgency,values={agencyId:a?.agencyId,membershipId:a?.membershipId,role:a?.role};return()=>isCurrentContext(auth)&&auth?.mode==='workspace-unavailable'&&auth.selectedAgency===a&&Object.entries(values).every(([k,v])=>a?.[k]===v)}
+ const readable=()=>state.capabilities.includes('tasks.read'),writable=kind=>readable()&&state.capabilities.includes('tasks.write')&&(kind!=='reopen'||state.capabilities.includes('tasks.reopen'));
+ const blocked=()=>Boolean(busy||review||journal.read().marker||lease.active()),writeBlocked=(allow=null)=>blocked()||Boolean(journal.read().error)||message==='storage'||!lease.canWrite(allow);
+ function reset(){for(const gate of creations.values())gate.release();creations.clear();lease.release();epoch++;review=null;memory=null;authorized=null;proof=null;busy=false;message='';owner=null;focusKind=null;focusKey=null}
+ function reconcile(){if(owner&&!owner())reset();if(!readable())proof=null;if(memory&&!state.mutation&&kindOf(memory.attempt)==='reopen'&&!writable('reopen')){memory=null;authorized=null;state.mutationRetry=null;lease.release();onWriteDenied();message='changed'}if(review&&!review.attempt.scope.current()){review=null;authorized=null;lease.release();message='changed'}}
+ function stage(attempt,run){if(writeBlocked()||state.mutation||!attempt.scope.current())return;owner=identity();if(!owner()||!lease.acquire(owner))return;proof=null;message='';review={attempt,run,owner};focusKind=kindOf(attempt);focusKey=attempt.idempotencyKey;onFocus('show');render()}
+ async function confirm(expected){if(!review||review!==expected||busy||!review.owner()||!review.attempt.scope.current()||!writable(kindOf(review.attempt))||!lease.canWrite())return;memory=review;review=null;authorized=memory.attempt;onFocus('begin');await memory.run(false)}
+ function cancel(expected){if(review!==expected||!review?.owner()||busy)return;review=null;authorized=null;lease.release();message='';onFocus('cancel');render()}
+ async function capabilities(current,kind,write){const values=await client.capabilities();if(!current())throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');if(!Array.isArray(values)||values.some(v=>typeof v!=='string'))throw fail(409,'TASK_WRITE_CAPABILITIES_INVALID');state.capabilities=values;if(!readable())throw fail(403,'TASK_WRITE_READ_DENIED');if(write&&!writable(kind))throw fail(403,'TASK_WRITE_WRITE_DENIED')}
+ async function send(attempt,invoke,{retry=false}={}){
+  if(authorized!==attempt||memory?.attempt!==attempt||!memory.owner())throw fail(409,'TASK_WRITE_REVIEW_REQUIRED');
+  const entry=memory,current=()=>memory===entry&&entry.owner()&&(retry?attempt.scope.retryCurrent():attempt.scope.current()),input=refs(attempt),fields=input.kind==='reopen'?{reason:attempt.reason}:attempt.payload;
+  try{await capabilities(current,input.kind,true)}catch(error){
+   if(memory!==entry||!entry.owner())throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');
+   if(['TASK_WRITE_READ_DENIED','TASK_WRITE_WRITE_DENIED'].includes(error.code)){
+    memory=null;authorized=null;lease.release();if(state.mutationRetry===attempt)state.mutationRetry=null;
+    if(error.code==='TASK_WRITE_READ_DENIED')onDenied(error,attempt.taskId);else{message='changed';onWriteDenied();onFocus('finish');render()}
+    throw error;
+   }
+   if(error.status===401||error.status===403||error.status===404){onDenied(error,attempt.taskId);throw fail(403,'TASK_WRITE_READ_DENIED')}
+   if(journal.read().marker){message='failed';throw fail(503,'TASK_WRITE_PREPARATION_FAILED')}
+   if(state.mutationRetry===attempt)state.mutationRetry=null;memory=null;authorized=null;lease.release();message='not-sent';throw fail(409,'TASK_WRITE_PREPARATION_FAILED');
+  }if(!current())throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');
+  let marker;try{if(!lease.canWrite(allowAttempt(attempt)))throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');const digest=await taskWriteFieldsDigest(attempt.taskId,input,fields,{current});if(!lease.canWrite(allowAttempt(attempt)))throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');marker=journal.retain({key:attempt.idempotencyKey,taskId:attempt.taskId,...input,digest})}catch(error){if(memory!==entry||!entry.owner())throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');if(!journal.read().marker){lease.release();if(state.mutationRetry===attempt)state.mutationRetry=null;memory=null;authorized=null}if(error.code==='TASK_WRITE_CONTEXT_CHANGED'){message='changed';throw fail(409,'TASK_WRITE_CONTEXT_CHANGED')}message='storage';throw fail(409,'TASK_WRITE_STORAGE_UNAVAILABLE')}
+  if(!current()||!journal.matches(marker))throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');
+  if(retry){const result=await client.readTaskWriteIntent(attempt.taskId,input,marker.key,current);if(!current())throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');if(result.state==='cancelled'){journal.retire(marker);memory=null;authorized=null;message='cancelled';throw fail(409,'TASK_WRITE_CANCELLED')}if(result.state==='committed'){const record=input.kind==='checklist-update'?(await client.readTaskChecklistItem(attempt.taskId,input.itemId)).item:await client.readTask(attempt.taskId);if(!current())throw fail(409,'TASK_WRITE_CONTEXT_CHANGED');return record}}
+  return invoke();
+ }
+ function confirmed(attempt){if(memory?.attempt!==attempt)return;const marker=journal.read().marker;memory=null;authorized=null;message='';proof=null;try{if(!marker||marker.key!==attempt.idempotencyKey)throw Error();journal.retire(marker)}catch{message='committed-storage';proof=Object.freeze({state:'committed',key:attempt.idempotencyKey,owner:identity(),task:state.taskConfirmed?.record??null,item:state.checklistConfirmed?.item??null})}}
+
+ async function retry(expected=memory){if(busy||state.mutation||!expected||memory!==expected||!expected.owner()||!expected.attempt.scope.retryCurrent()||!writable(kindOf(expected.attempt))||!journal.read().marker||message.startsWith('committed'))return;if(!lease.acquire(expected.owner,allowAttempt(expected.attempt)))return;authorized=expected.attempt;onFocus('begin');await expected.run(true)}
+ async function verifyStorage(){const s=journal.read(),own=identity();if(busy||message!=='storage'||s.error||s.marker||!own())return;const probe=s.storageKey+':probe:'+globalThis.crypto.randomUUID();try{if(!s.current())throw Error();s.storage.setItem(probe,'1');if(!s.current()||s.storage.getItem(probe)!=='1')throw Error();s.storage.removeItem(probe);if(!s.current()||s.storage.getItem(probe)!==null)throw Error();message='';render()}catch{message='storage';render()}}
+ async function resolve(mode='read'){
+  const s=journal.read(),marker=s.marker;if(busy||review||state.mutation||s.error||!marker||!readable()||!['read','fence','retire'].includes(mode)||mode==='fence'&&!writable(marker.kind))return;
+  const own=identity();if(!lease.acquireRecovery(own))return;const generation=++epoch,current=()=>epoch===generation&&own()&&readable()&&journal.matches(marker);if(!own())return;owner=own;focusKind=marker.kind;focusKey=marker.key;busy=true;message='checking';onFocus('begin');render();let settled=false;
+  try{
+   await capabilities(current,marker.kind,mode==='fence');if(!current())return;
+   if(mode==='retire'){if(!proof||proof.key!==marker.key||!proof.owner())throw fail(409,'TASK_WRITE_REVIEW_REQUIRED');journal.retire(marker);message=proof.state;settled=true;return}
+   const input={kind:marker.kind,version:marker.version,itemId:marker.itemId},result=mode==='fence'?await client.cancelTaskWriteIntent(marker.taskId,input,marker.key,current):await client.readTaskWriteIntent(marker.taskId,input,marker.key,current);if(!current())return;
+   if(['unknown','legacy'].includes(result.state)){message=result.state;return}
+   let task=null,item=null;if(result.state==='committed'){task=await client.readTask(marker.taskId);if(!current())return;if(task?.id!==marker.taskId)throw fail(409,'TASK_WRITE_RESPONSE_INVALID');if(marker.kind==='checklist-update'){const lookup=await client.readTaskChecklistItem(marker.taskId,marker.itemId);if(!current())return;item=lookup.item;if(item?.id!==marker.itemId||item.taskId!==task.id||item.version<=marker.version||lookup.taskVersion!==task.version)throw fail(409,'TASK_WRITE_RESPONSE_INVALID')}else if(task.version<=marker.version)throw fail(409,'TASK_WRITE_RESPONSE_INVALID')}
+   proof=Object.freeze({state:result.state,key:marker.key,owner:own,task,item});memory=null;authorized=null;state.mutationRetry=null;message=result.state;
+   try{journal.retire(marker);settled=true}catch{message=result.state+'-storage'}
+  }catch(error){if(own()&&epoch===generation){if(error.status===401||error.status===404||error.status===403&&(mode!=='fence'||error.code==='TASK_WRITE_READ_DENIED')){proof=null;memory=null;authorized=null;onDenied(error,marker.taskId)}else{if(error.status===403)state.capabilities=state.capabilities.filter(c=>c!=='tasks.write');message=error.code==='TASK_WRITE_STORAGE_UNAVAILABLE'?'storage':'failed'}}}
+  finally{if(own()&&epoch===generation){busy=false;lease.release();try{if(settled)await onResolved(marker,proof)}catch{if(own()&&epoch===generation)message=proof?.state||'failed'}if(own()&&epoch===generation){onFocus('finish');render()}}}
+ }
+ function allowAttempt(attempt){const s=journal.read();return s.marker?.key===attempt.idempotencyKey?{family:'command',storageKey:s.storageKey,key:s.marker.key}:null}
+ function coordination(){const s=journal.read(),allow=s.marker?{family:'command',storageKey:s.storageKey,key:s.marker.key}:null;return lease.inspect(allow)}
+ function beginCreation(attempt){let gate=creations.get(attempt);if(!gate){gate=createTaskOperationBarrier(options);creations.set(attempt,gate)}if(!gate.acquire(attempt.scope.identity))return null;return Object.freeze({current:()=>attempt.scope.identity()&&gate.owned()&&gate.canWrite(),finish(pending=false){if(!pending){gate.release();creations.delete(attempt)}}})}
+ return Object.freeze({beginCreation,finished:attempt=>{if(owner?.()&&focusKey===attempt.idempotencyKey){if(memory?.attempt===attempt&&state.mutationRetry!==attempt){memory=null;authorized=null}lease.release();onFocus('finish');return true}return false},verifyStorage,stage,confirm,cancel,send,confirmed,retry,resolve,reset,reconcile,blocked,writeBlocked,isAuthorized:a=>authorized===a,view:()=>({coordinationError:coordination().error,coordinationOrigins:coordination().markers,canConfirm:()=>lease.canWrite(),canRetry:()=>{const a=memory?.attempt;return Boolean(a&&writable(kindOf(a))&&lease.canWrite(allowAttempt(a)))},focusKind,review:review?.owner()&&readable()?review:null,memory:memory?.owner()?memory:null,proof:proof?.owner()&&readable()?proof:null,journal:journal.read(),busy:busy||Boolean(state.mutation),message,canRead:readable(),canWrite:kind=>writable(kind)}),journal});
+}

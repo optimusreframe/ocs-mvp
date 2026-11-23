@@ -1,0 +1,6 @@
+import{randomUUID}from'node:crypto';
+const operations=Object.freeze({assign:'claim.assign',transition:'claim.transition'});
+export const claimCommandWriteKind=operation=>Object.keys(operations).find(kind=>operations[kind]===operation)??null;
+export const claimCommandWriteOperation=kind=>Object.hasOwn(operations,kind)?operations[kind]:null;
+export async function readClaimCommandWriteIntent(db,actor,kind,keyHash){return(await db.query('SELECT id,owner_membership_id AS "ownerMembershipId",claim_id AS "claimId",client_id AS "clientId",expected_version AS version,requires_reopen AS reopen,state,request_hash AS "requestHash" FROM claim_command_write_intents WHERE agency_id=$1 AND actor_id=$2 AND kind=$3 AND key_hash=$4',[actor.agencyId,actor.id,kind,keyHash])).rows[0]??null}
+export async function sealClaimCommandWriteIntent(db,actor,{kind,keyHash,claimId,clientId,version,reopen,state,requestHash=null}){const id=randomUUID();await db.query('INSERT INTO claim_command_write_intents(id,agency_id,actor_id,owner_membership_id,kind,key_hash,claim_id,client_id,expected_version,requires_reopen,state,request_hash)VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[id,actor.agencyId,actor.id,actor.membershipId,kind,keyHash,claimId,clientId,version,reopen,state,requestHash]);return id}

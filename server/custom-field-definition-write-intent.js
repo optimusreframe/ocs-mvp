@@ -1,0 +1,3 @@
+import{createAgencyDraftWriteIntentEngine,agencyDraftWriteSchemas}from'./agency-draft-write-intent.js';
+const engine=createAgencyDraftWriteIntentEngine('customFieldDefinition');
+export const customFieldDefinitionWriteKind=engine.kindForOperation,readCustomFieldDefinitionWriteIntent=engine.read,sealCustomFieldDefinitionWriteIntent=engine.seal,createCustomFieldDefinitionWriteIntentResolver=engine.createResolver,customFieldDefinitionWriteSchemas=agencyDraftWriteSchemas;

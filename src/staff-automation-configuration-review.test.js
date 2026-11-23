@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';
+import {prepareAutomationConfigurationReview} from './staff-automation-configuration-review.js';
+const agency=randomUUID(),id=randomUUID(),actor=randomUUID(),at='2026-11-18T12:00:00Z';
+const row=()=>({id,name:'Synthetic <b>literal</b> rule',trigger:'task.created',conditions:[{field:'parentType',operator:'in',value:['agency']}],actions:[{type:'create_task_draft',title:'PRIVATE source title',priority:'normal',dueInDays:0,delayMinutes:1}],status:'draft',version:2,createdBy:actor,updatedBy:actor,createdAt:at,updatedAt:at});
+test('Configuration review freezes exact current version and normalized active candidate without operational nonce',()=>{
+ const before=row(),fields={status:'active'},review=prepareAutomationConfigurationReview(agency,before,fields);before.actions[0].title='changed';fields.status='paused';assert.equal(review.previous.actions[0].title,'PRIVATE source title');assert.equal(review.candidate.status,'active');assert.equal(review.candidate.version,2);assert.equal(review.candidate.actions[0].dueInDays,0);assert.ok(Object.isFrozen(review.fields));assert.ok(Object.isFrozen(review.candidate.actions[0]));assert.deepEqual(review.changed,['status']);assert.ok(!('key'in review)&&!('key'in review.fields));
+});
+test('Active edits review the entire candidate and retain current state while inactive writes are not silently activated',()=>{
+ const before={...row(),status:'active'},fields={name:' Revised ',actions:[{type:'request_human_approval',actionType:'ai_proposal',actionScope:'financialChange',summary:'Synthetic financial review only',delayMinutes:10080}]},review=prepareAutomationConfigurationReview(agency,before,fields);assert.equal(review.candidate.name,'Revised');assert.equal(review.previous.actions[0].type,'create_task_draft');assert.equal(review.candidate.actions[0].actionScope,'financialChange');assert.equal(review.fields.status,undefined);assert.throws(()=>prepareAutomationConfigurationReview(agency,row(),{name:'inactive edit'}));assert.throws(()=>prepareAutomationConfigurationReview(agency,before,{status:'paused'}));
+});
+test('Configuration review delegates closed shape and action limits and rejects getters without reading them',()=>{
+ let reads=0;const fields={status:'active'};Object.defineProperty(fields,'name',{enumerable:true,get(){reads++;return'bad';}});assert.throws(()=>prepareAutomationConfigurationReview(agency,row(),fields));assert.equal(reads,0);
+ for(const patch of [{status:'active',extra:true},{status:'active',actions:[]},{status:'active',conditions:new Array(1)},{status:'active',actions:[{type:'send_email'}]},{status:'active',actions:[{type:'create_task_draft',title:'Synthetic',priority:'normal',delayMinutes:10081}]}])assert.throws(()=>prepareAutomationConfigurationReview(agency,row(),patch));
+});

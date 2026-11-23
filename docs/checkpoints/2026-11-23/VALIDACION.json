@@ -1,0 +1,278 @@
+{
+  "checkpoint": "2026-11-23",
+  "state": "local-validation-pass-with-declared-limits",
+  "hostNode": "v26.7.0",
+  "configuredCiNode": 22,
+  "domain": {
+    "tests": 269,
+    "pass": 269,
+    "scope": "fresh candidate"
+  },
+  "ui": {
+    "tests": 7093,
+    "pass": 7093,
+    "scope": "fresh candidate, includes 20 WIP lifecycle models"
+  },
+  "api": {
+    "tests": 682,
+    "pass": 680,
+    "skipped": 2,
+    "fail": 0,
+    "selection": [
+      "api.test.js",
+      "staff-import-batch-review-http.test.js",
+      "staff-import-draft-sdk-http.test.js",
+      "import-batch-creation-intent-http.test.js",
+      "production-database-pool.test.js",
+      "administrative-schema-artifact.test.js"
+    ],
+    "fullApiFileSuiteExecuted": false
+  },
+  "native": {
+    "tests": 1,
+    "pass": 1,
+    "cookieTlsPgLocal": true,
+    "portableBrowserHelperUsed": true,
+    "widths": [
+      320,
+      768,
+      1024,
+      1440
+    ],
+    "allImportReadsGetOnly": true,
+    "lifecycleMutationsE2eAccepted": false
+  },
+  "browserFixturePortability": {
+    "convertedModules": 47,
+    "syntaxChecks": 47,
+    "unitTests": 3,
+    "personalCacheImportsRemoved": true,
+    "allBrowsersOrOperatingSystemsExecuted": false
+  },
+  "build": {
+    "pass": true,
+    "markdownInStaticArtifact": 0
+  },
+  "release": {
+    "contractTests": 67,
+    "offlineWorkerKinds": 14,
+    "runtime": "02ef16e757a33db79b27",
+    "files": 916,
+    "distFiles": 177,
+    "nativeAndCurrentBytesExact": true,
+    "emptyProductionCompositionRefused": true
+  },
+  "restore": {
+    "migrations": 478,
+    "controlPlaneMigrationFiles": 10,
+    "tables": 232,
+    "syntheticRows": 903,
+    "privateStorageEntries": 15,
+    "freshCluster": true,
+    "encrypted": true,
+    "actualLoopbackRecoveryHttp": true
+  },
+  "controlPlaneSmoke": {
+    "pass": true,
+    "database": "local disposable PostgreSQL17"
+  },
+  "staticGroups": [
+    {
+      "command": "npm run check:ci-workflow",
+      "exitCode": 0,
+      "evidence": "local:check-check-ci-workflow.log"
+    },
+    {
+      "command": "npm run test:local-readiness",
+      "exitCode": 0,
+      "evidence": "local:check-test-local-readiness.log",
+      "tests": 11,
+      "pass": 11,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:local-api-contract",
+      "exitCode": 0,
+      "evidence": "local:check-test-local-api-contract.log",
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:local-database-boundary",
+      "exitCode": 0,
+      "evidence": "local:check-test-local-database-boundary.log",
+      "tests": 29,
+      "pass": 29,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:publication-guard",
+      "exitCode": 0,
+      "evidence": "local:check-test-publication-guard.log",
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:api-runner",
+      "exitCode": 0,
+      "evidence": "local:check-test-api-runner.log",
+      "tests": 18,
+      "pass": 18,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:exports",
+      "exitCode": 0,
+      "evidence": "local:check-test-exports.log",
+      "tests": 40,
+      "pass": 40,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:notifications",
+      "exitCode": 0,
+      "evidence": "local:check-test-notifications.log",
+      "tests": 165,
+      "pass": 165,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:backup-integrity",
+      "exitCode": 0,
+      "evidence": "local:check-test-backup-integrity.log",
+      "tests": 153,
+      "pass": 153,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:scanner",
+      "exitCode": 0,
+      "evidence": "local:check-test-scanner.log",
+      "tests": 90,
+      "pass": 90,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:storage",
+      "exitCode": 0,
+      "evidence": "local:check-test-storage.log",
+      "tests": 74,
+      "pass": 74,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:worker-roles",
+      "exitCode": 0,
+      "evidence": "local:check-test-worker-roles.log",
+      "tests": 12,
+      "pass": 12,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:automation-schedule-worker",
+      "exitCode": 0,
+      "evidence": "local:check-test-automation-schedule-worker.log",
+      "tests": 14,
+      "pass": 14,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:policy-extraction-provider",
+      "exitCode": 0,
+      "evidence": "local:check-test-policy-extraction-provider.log",
+      "tests": 35,
+      "pass": 35,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:production-boundary",
+      "exitCode": 0,
+      "evidence": "local:candidate-final-test-production-boundary.log",
+      "tests": 533,
+      "passCount": 533,
+      "reasonForRerun": "Follow extracted finance reader and sealed logo history, constrain loopback-only restore helper, remove hardcoded workspace test path"
+    },
+    {
+      "command": "npm run test:provider-cursor",
+      "exitCode": 0,
+      "evidence": "local:check-test-provider-cursor.log",
+      "tests": 15,
+      "pass": 15,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:provider-sync",
+      "exitCode": 0,
+      "evidence": "local:check-test-provider-sync.log",
+      "tests": 28,
+      "pass": 28,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run test:gmail-readonly-provider",
+      "exitCode": 0,
+      "evidence": "local:check-test-gmail-readonly-provider.log",
+      "tests": 14,
+      "pass": 14,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run check:persistence-inventory",
+      "exitCode": 0,
+      "evidence": "local:check-check-persistence-inventory.log",
+      "tests": 24,
+      "pass": 24,
+      "fail": 0,
+      "skipped": 0
+    }
+  ],
+  "routeInventory": {
+    "dynamicRoutes": 351,
+    "manualReferences": 297,
+    "pathShapeCandidates": 54,
+    "unmapped": 0,
+    "notAnAuthorizationOrProductionProof": true
+  },
+  "acceptanceCrosswalk": {
+    "references": 19,
+    "executedTests": 0,
+    "declaredLocalCovered": 13,
+    "declaredPartial": 6,
+    "doesNotClosePhase": true
+  },
+  "initialFailuresRetained": [
+    "unmanaged restore fixture omitted from inventory",
+    "finance reader regex stale after extraction",
+    "sealed logo history absent from crosswalk",
+    "fresh candidate missing OpenAPI YAML",
+    "workspace path hardcoded in test",
+    "async task retry test asserted before confirmation settled",
+    "AC14 matcher omitted concatenated and focused test URLs"
+  ],
+  "wip": [
+    "T2373 import lifecycle: HTTP/Native mutation journeys and same-version reload recovery remain unaccepted"
+  ],
+  "externalProvidersConnected": false,
+  "productionEvidence": false,
+  "stagingDeployed": false,
+  "fullVerifyLocalExecuted": false,
+  "publication": "pending user review of exclusions"
+}

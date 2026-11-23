@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {projectClaimReportAggregate} from '../claim-report-summary.js';
+const filters=Object.freeze({fromDate:null,toDate:null,assigneeMembershipId:null,lossType:null,region:null});
+const row=(n='0')=>({generatedAt:new Date('2026-01-01Z'),total:n,statuses:n==='0'?{}:{open:n},losses:n==='0'?{}:{fire:n},regions:n==='0'?[]:[{region:'FL',count:n}]});
+test('Claim report empty set preserves a real zero denominator and complete zero buckets',()=>{const r=projectClaimReportAggregate(row(),filters);assert.equal(r.totalCount,0);assert.deepEqual(r.statusCounts,{open:0,closed:0});assert.equal(Object.keys(r.lossTypeCounts).length,6);assert.ok(Object.values(r.lossTypeCounts).every(n=>n===0));assert.deepEqual(r.regionCounts,[]);assert.equal(r.dateBasis,'created_at_utc');assert.equal(r.appliedFilters,filters)});
+test('Claim report large counts remain exact up to Number.MAX_SAFE_INTEGER',()=>{const r=projectClaimReportAggregate(row(String(Number.MAX_SAFE_INTEGER)),filters);assert.equal(r.totalCount,Number.MAX_SAFE_INTEGER);assert.equal(r.lossTypeCounts.fire,r.totalCount)});
+test('Claim report refuses integer overflow instead of rounding a denominator',()=>{assert.throws(()=>projectClaimReportAggregate(row('9007199254740992'),filters),{statusCode:503});assert.throws(()=>projectClaimReportAggregate({...row('1'),statuses:{open:'9007199254740992'}},filters),{statusCode:503})});
+test('Claim report refuses a non-exhaustive status, loss or region breakdown',()=>{for(const part of ['statuses','losses','regions'])assert.throws(()=>projectClaimReportAggregate({...row('1'),[part]:part==='regions'?[]:{}},filters),{statusCode:503})});
+test('Claim report rejects non-integer and negative database counts',()=>{for(const n of ['-1','NaN','1.2','1e3',1,null])assert.throws(()=>projectClaimReportAggregate(row(n),filters),{statusCode:503})});

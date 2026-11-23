@@ -1,0 +1,60 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createStaffPersonalViewController} from './staff-personal-view-controller.js';
+const agencyId='11111111-1111-4111-8111-111111111111',membershipId='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333';
+const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
+const row=()=>({id,name:'Saved literal <b> name',configuration:{schemaVersion:1,q:'Saved query',status:'closed',sort:'client_asc',clientId:membershipId,columns:['status']},version:2});
+function setup(overrides={}){
+ const data=new Map(),calls=[],store={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const client={listPersonalClaimViews:async()=>({items:[row()]}),readPersonalClaimView:async()=>row(),readPersonalClaimViewCreationIntent:async()=>({state:'unknown',viewId:null}),cancelPersonalClaimViewCreationIntent:async()=>({state:'cancelled',viewId:null}),createPersonalClaimView:async()=>row(),updatePersonalClaimView:async()=>row(),deletePersonalClaimView:async()=>({id,status:'deleted',version:3}),...overrides};
+ for(const key of Object.keys(client)){const fn=client[key];client[key]=async(...args)=>{calls.push({key,args});return fn(...args)}}
+ const context={staffAuthSession:{snapshot:{mode:'workspace-unavailable',selectedAgency:{agencyId,membershipId,role:'adjuster'}},inspect:async()=>{}},staffClaimsView:'list',staffCapabilitiesVerified:true,staffClaimsLoading:false,staffClaimsGeneration:1,staffClaimsQuery:'Current query',staffClaimsStatus:'open',staffClaimsSort:'updated_desc',staffClaimsCursors:['old'],staffClaimsSelectedClientId:id,staffClaimsClientForSession:async()=>client,loadStaffClaimsPage:()=>{context.staffClaimsGeneration++;context.reads=(context.reads??0)+1},renderStaffAuthGate:()=>{},clearStaffClaimsWorkspace:()=>{controller.dispose();context.staffCapabilitiesVerified=false}};
+ let next=0;const options={storage:()=>store,nonce:()=>`44444444-4444-4444-8444-${String(++next).padStart(12,'0')}`},controller=createStaffPersonalViewController(context,options);return {controller,context,client,data,calls,options,store};
+}
+test('personal create freezes current portfolio rather than selected detail client and retires only after current read',async()=>{
+ const s=setup();s.controller.draft({name:'New synthetic',columns:['region']});assert.equal(await s.controller.create(),true);
+ const post=s.calls.find(c=>c.key==='createPersonalClaimView');assert.equal(post.args[0].configuration.clientId,null);assert.equal(post.args[0].configuration.q,'Current query');assert.deepEqual(post.args[0].configuration.columns,['region']);assert.ok(Object.isFrozen(post.args[0]));assert.deepEqual(s.calls.map(c=>c.key),['readPersonalClaimViewCreationIntent','createPersonalClaimView','readPersonalClaimView']);assert.equal(s.data.size,0);assert.equal(s.controller.state.message,'created');
+});
+test('lost acknowledgement can only retry the original in-memory body and nonce',async()=>{
+ let tries=0;const s=setup({createPersonalClaimView:async()=>{if(++tries===1)throw Error('lost');return row()}});s.controller.draft({name:'Original'});await s.controller.create();assert.equal(s.data.size,1);assert.equal(s.controller.state.canRetry,true);
+ s.controller.draft({name:'Changed'});s.context.staffClaimsQuery='Changed';await s.controller.recover('retry');const posts=s.calls.filter(c=>c.key==='createPersonalClaimView');assert.equal(posts.length,2);assert.strictEqual(posts[0].args[0],posts[1].args[0]);assert.equal(posts[0].args[1],posts[1].args[1]);assert.equal(posts[1].args[0].name,'Original');assert.equal(posts[1].args[0].configuration.q,'Current query');assert.equal(s.data.size,0);
+});
+test('reloaded journal has no body and cannot POST even when retry is called; fencing is explicit',async()=>{
+ const s=setup({createPersonalClaimView:async()=>{throw Error('lost')}});s.controller.draft({name:'Private draft'});await s.controller.create();s.controller.dispose();const fresh=createStaffPersonalViewController(s.context,s.options);assert.equal(fresh.state.canRetry,false);assert.equal(fresh.state.name,'');assert.ok(![...s.data.values()][0].includes('Private'));
+ await fresh.recover('retry');assert.equal(s.calls.filter(c=>c.key==='createPersonalClaimView').length,1);assert.equal(s.data.size,1);await fresh.recover('fence');assert.equal(s.data.size,0);assert.equal(fresh.state.message,'cancelled');
+});
+test('created recovery reads actual authorized record and preserves marker on failed read',async()=>{
+ let readFails=true;const s=setup({createPersonalClaimView:async()=>{throw Error('lost')},readPersonalClaimView:async()=>{if(readFails)throw Object.assign(Error(),{status:404});return row()}});s.controller.draft({name:'Draft'});await s.controller.create();s.client.readPersonalClaimViewCreationIntent=async()=>({state:'created',viewId:id});await s.controller.recover();assert.equal(s.data.size,1);assert.equal(s.controller.state.selected,null);readFails=false;await s.controller.recover();assert.equal(s.data.size,0);assert.equal(s.controller.state.selected.id,id);
+});
+test('terminal deleted recovery and lost cancellation acknowledgement never replay creation',async()=>{
+ for(const terminal of ['deleted','cancelled']){const s=setup({createPersonalClaimView:async()=>{throw Error('lost')}});s.controller.draft({name:'Draft'});await s.controller.create();s.client.readPersonalClaimViewCreationIntent=async()=>({state:terminal,viewId:null});await s.controller.recover('retry');assert.equal(s.calls.filter(c=>c.key==='createPersonalClaimView').length,1);assert.equal(s.data.size,0);}
+ const s=setup({createPersonalClaimView:async()=>{throw Error('lost')},cancelPersonalClaimViewCreationIntent:async()=>{throw Error('lost cancel')}});s.controller.draft({name:'Draft'});await s.controller.create();await s.controller.recover('fence');assert.equal(s.data.size,1);s.client.readPersonalClaimViewCreationIntent=async()=>({state:'cancelled',viewId:null});await s.controller.recover();assert.equal(s.data.size,0);
+});
+test('busy is synchronous before digest/client waits and identity change suppresses all late work',async()=>{
+ const wait=deferred(),s=setup();s.context.staffClaimsClientForSession=()=>wait.promise;s.controller.draft({name:'Draft'});const first=s.controller.create();assert.equal(s.controller.state.busy,true);assert.equal(await s.controller.create(),false);s.context.staffAuthSession.snapshot={...s.context.staffAuthSession.snapshot};wait.resolve(s.client);await first;assert.equal(s.calls.length,0);assert.equal(s.data.size,0);assert.equal(s.controller.state.name,'');
+});
+test('same portfolio reload keeps drafts but discards late reads and committed acknowledgement leaves opaque recovery',async()=>{
+ const wait=deferred(),s=setup({createPersonalClaimView:()=>wait.promise});s.controller.draft({name:'Draft'});const creating=s.controller.create();while(!s.calls.some(c=>c.key==='createPersonalClaimView'))await new Promise(r=>setImmediate(r));s.context.staffClaimsGeneration++;wait.resolve(row());await creating;assert.equal(s.controller.state.name,'Draft');assert.equal(s.controller.state.selected,null);assert.equal(s.data.size,1);assert.equal(s.calls.some(c=>c.key==='readPersonalClaimView'),false);
+});
+test('marker substitution while awaiting intent cannot post or retire another intention',async()=>{
+ const wait=deferred(),s=setup({readPersonalClaimViewCreationIntent:()=>wait.promise});s.controller.draft({name:'Draft'});const creating=s.controller.create();while(!s.data.size)await new Promise(r=>setImmediate(r));const [key,raw]=[...s.data][0];s.data.set(key,JSON.stringify({...JSON.parse(raw),digest:'b'.repeat(64)}));wait.resolve({state:'unknown',viewId:null});await creating;assert.equal(s.calls.filter(c=>c.key==='createPersonalClaimView').length,0);assert.equal(s.data.size,1);assert.equal(s.controller.state.canRetry,false);
+});
+test('storage readback failure blocks network creation and keeps future create blocked',async()=>{
+ const s=setup();s.store.setItem=()=>{};s.controller.draft({name:'Draft'});await s.controller.create();assert.equal(s.calls.length,0);assert.equal(s.controller.state.storageError,true);assert.equal(await s.controller.create(),false);
+});
+test('name/column edits preserve saved filters; replacing with portfolio filters is a separate action',async()=>{
+ const s=setup();await s.controller.select(id);s.controller.draft({name:'Rename',columns:['region','status']});await s.controller.update();const first=s.calls.find(c=>c.key==='updatePersonalClaimView');assert.equal(first.args[0],id);assert.equal(first.args[1],2);assert.deepEqual(first.args[2].configuration,{...row().configuration,columns:['region','status']});
+ s.controller.draft({name:'Replace'});await s.controller.update({replaceFilters:true});const second=s.calls.filter(c=>c.key==='updatePersonalClaimView')[1];assert.equal(second.args[2].configuration.q,'Current query');assert.equal(second.args[2].configuration.clientId,null);
+});
+test('failed update/delete retry exact key/version/body; delete requires explicit confirmation',async()=>{
+ let fail=true;const s=setup({updatePersonalClaimView:async()=>{if(fail)throw Error('lost');return row()},deletePersonalClaimView:async()=>{if(fail)throw Error('lost');return {id,status:'deleted',version:3}}});await s.controller.select(id);s.controller.draft({name:'Rename'});await s.controller.update();s.controller.draft({name:'Cannot replace retry'});fail=false;await s.controller.retryMutation();const updates=s.calls.filter(c=>c.key==='updatePersonalClaimView');assert.deepEqual(updates[0].args,updates[1].args);await s.controller.remove();assert.equal(s.calls.filter(c=>c.key==='deletePersonalClaimView').length,0);s.controller.confirmDelete();fail=true;await s.controller.remove();fail=false;await s.controller.retryMutation();const deletes=s.calls.filter(c=>c.key==='deletePersonalClaimView');assert.deepEqual(deletes[0].args,deletes[1].args);assert.equal(s.controller.state.selected,null);
+});
+test('applying fresh own view resets cursor and sends client/filter columns only to authorized portfolio loader',async()=>{
+ const s=setup();await s.controller.select(id);await s.controller.apply();assert.equal(s.context.reads,1);assert.equal(s.context.staffClaimsClientFilter,membershipId);assert.equal(s.context.staffClaimsQuery,'Saved query');assert.equal(s.context.staffClaimsStatus,'closed');assert.deepEqual(s.context.staffClaimsColumns,['status']);assert.deepEqual(s.context.staffClaimsCursors,[null]);assert.equal(s.context.staffClaimsSelectedClientId,id);
+});
+test('current permission denial clears private state but leaves pending opaque journal intact',async()=>{
+ const s=setup({createPersonalClaimView:async()=>{throw Object.assign(Error(),{status:403})}});s.controller.draft({name:'Private'});await s.controller.create();assert.equal(s.data.size,1);assert.equal(s.context.staffCapabilitiesVerified,false);assert.equal(s.controller.state.name,'');assert.deepEqual(s.controller.state.items,[]);
+});
+test('Claim custom column draft rereads keys, saves v2 tokens and rejects more than ten custom columns before any request',async()=>{
+ const h=setup();h.controller.draft({columns:['claimNumber','custom:flag']});h.controller.showColumns();assert.equal(h.context.reads,1);assert.deepEqual(h.context.staffClaimsCursors,[null]);assert.deepEqual(h.context.staffClaimsColumns,['claimNumber','custom:flag']);h.controller.draft({name:'Synthetic dynamic'});await h.controller.create();const post=h.calls.find(c=>c.key==='createPersonalClaimView');assert.equal(post.args[0].configuration.schemaVersion,2);assert.deepEqual(post.args[0].configuration.columns,['claimNumber','custom:flag']);const bad=setup();bad.controller.draft({name:'Invalid',columns:Array.from({length:11},(_,i)=>'custom:field_'+i)});bad.controller.showColumns();assert.equal(bad.context.reads,undefined);await bad.controller.create();assert.equal(bad.calls.length,0);assert.equal(bad.controller.state.message,'invalid');
+});

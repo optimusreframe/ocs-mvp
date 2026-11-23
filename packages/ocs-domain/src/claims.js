@@ -118,7 +118,7 @@ export function createClaim(input, context, dependencies = {}) {
 
   return {
     claim,
-    events: [auditEvent({ idFactory, now, context, type: 'claim.created', objectType: 'claim', objectId: claim.id, changes: { stage: claim.stage, status: claim.status } })],
+    events: [auditEvent({ idFactory, now, context, type: 'claim.created', objectType: 'claim', objectId: claim.id, changes: { stage: claim.stage, workflowVersion: claim.workflowVersion } })],
   };
 }
 
@@ -138,10 +138,13 @@ export function assignClaim(claim, membershipId, expectedVersion, context, depen
   const now = dependencies.now ?? (() => new Date());
   const roles = Array.isArray(membership.roles) ? membership.roles : [membership.role];
   if (roles.includes('adjuster')) {
-    const currentTime = now().getTime();
+    const currentDate = now().toISOString().slice(0, 10);
     const hasCurrentLicense = Array.isArray(context.licenses) && context.licenses.some((license) =>
       license.agencyId === context.agencyId && license.membershipId === membership.id && license.region === claim.region &&
-      license.status === 'active' && Date.parse(license.validFrom) <= currentTime && Date.parse(license.expiresAt) >= currentTime);
+      license.status === 'active' &&
+      typeof license.validFrom === 'string' && typeof license.expiresAt === 'string' &&
+      isIsoCalendarDate(license.validFrom.slice(0, 10)) && isIsoCalendarDate(license.expiresAt.slice(0, 10)) &&
+      license.validFrom.slice(0, 10) <= currentDate && license.expiresAt.slice(0, 10) >= currentDate);
     if (!hasCurrentLicense) fail('ADJUSTER_LICENSE_REQUIRED', 'The assignee has no active license for this claim region.', 422);
   }
   const updated = { ...claim, assigneeMembershipId: membership.id, version: claim.version + 1, updatedAt: now().toISOString() };
@@ -163,7 +166,11 @@ export function transitionClaim(claim, command, expectedVersion, context, depend
   }
   if (!Array.isArray(context.workflow.transitions)) fail('WORKFLOW_INVALID', 'The workflow transitions are not configured.', 409);
   const transitionKey = typeof command === 'string' ? command : command?.transitionKey;
-  const reason = typeof command === 'object' && command ? command.reason?.trim() : undefined;
+  const rawReason = typeof command === 'object' && command ? command.reason : undefined;
+  if (rawReason !== undefined && rawReason !== null && (typeof rawReason !== 'string' || rawReason.length < 1 || rawReason.length > 500)) {
+    fail('VALIDATION_ERROR', 'Transition reason must be a string of 1 to 500 characters.');
+  }
+  const reason = typeof rawReason === 'string' ? rawReason.trim() : undefined;
   const transition = context.workflow.transitions.find((item) => item.key === transitionKey && item.from === claim.stage);
   if (!transition) fail('TRANSITION_NOT_ALLOWED', 'This claim transition is not available.', 409);
   if (claim.status === 'closed' && transition.to !== 'closed') {
@@ -185,8 +192,9 @@ export function transitionClaim(claim, command, expectedVersion, context, depend
     version: claim.version + 1,
     updatedAt: now().toISOString(),
   };
+  const reopening = claim.status === 'closed' && transition.to !== 'closed';
   return {
     claim: updated,
-    events: [auditEvent({ idFactory, now, context, type: 'claim.transitioned', objectType: 'claim', objectId: claim.id, changes: { from: claim.stage, to: updated.stage, ...(reason ? { reason } : {}) } })],
+    events: [auditEvent({ idFactory, now, context, type: 'claim.transitioned', objectType: 'claim', objectId: claim.id, changes: { from: claim.stage, key: transition.key, to: updated.stage, ...(reopening ? { reasonPresent: Boolean(reason) } : {}) } })],
   };
 }

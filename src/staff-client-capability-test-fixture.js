@@ -1,0 +1,4 @@
+import{redactStaffClientRecordsForDeniedRead}from'./staff-client-record-access.js';
+import vm from'node:vm';import{readFileSync}from'node:fs';
+const source=readFileSync(new URL('./full-demo.js',import.meta.url),'utf8');
+export function installClientDossierRedactor(ctx){ctx.redactStaffClientRecordsForDeniedRead=redactStaffClientRecordsForDeniedRead;ctx.staffClientGeneration??=0;ctx.staffManualDraftWriters??=new Map();ctx.staffPolicyUploadWriters??=new Map();ctx.staffMortgageRequests??=new Map();ctx.staffPolicyDrafts??={};for(const name of['clearStaffClientRecords','redactStaffClientDossierAfterDeniedRead','redactStaffDocumentsAfterDeniedRead']){const i=source.indexOf('function '+name+'(');if(i<0)throw Error('Missing actual '+name);const rest=source.slice(i),end=rest.slice(1).search(/\n(?:async )?function /);vm.runInContext(end<0?rest:rest.slice(0,end+1),ctx);}return ctx;}

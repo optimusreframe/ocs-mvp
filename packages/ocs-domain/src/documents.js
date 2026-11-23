@@ -23,6 +23,10 @@ export function setDocumentPublication(document, claim, request, expectedRevisio
   }
   if (request.confirmed !== true) fail('CONFIRMATION_REQUIRED', 'Confirm the visibility change before continuing.', 422);
 
+  if (document.visibility === request.visibility && document.policyholderId === (request.visibility === 'customer' ? request.policyholderId : null)) {
+    return { document, events: [] };
+  }
+
   const isLinked = Array.isArray(claim.policyholderIds) && claim.policyholderIds.includes(request.policyholderId);
   const policyholder = Array.isArray(context.policyholders)
     ? context.policyholders.find((record) => record.id === request.policyholderId && record.agencyId === context.agencyId && record.status === 'active')
@@ -30,7 +34,8 @@ export function setDocumentPublication(document, claim, request, expectedRevisio
   const belongsToClaimClient = policyholder && (policyholder.id === claim.clientId || policyholder.clientId === claim.clientId);
   const isShareable = document.classification === 'customer_shareable';
   const isClean = document.scanStatus === 'clean' && document.status === 'available_internal';
-  if (request.visibility === 'customer' && (!isLinked || !belongsToClaimClient || !isShareable || !isClean)) {
+  const isPolicySource = document.documentType === 'policy_source';
+  if (request.visibility === 'customer' && (!isLinked || !belongsToClaimClient || !isShareable || !isClean || isPolicySource)) {
     fail('PUBLICATION_NOT_ALLOWED', 'This document cannot be published to the selected policyholder.', 422);
   }
 
@@ -51,7 +56,7 @@ export function setDocumentPublication(document, claim, request, expectedRevisio
     objectType: 'document',
     objectId: document.id,
     occurredAt: now().toISOString(),
-    changes: { visibility: updated.visibility, policyholderId: updated.policyholderId, revision: updated.visibilityRevision },
+    changes: { visibility: updated.visibility, policyholderId: updated.policyholderId, visibilityRevision: updated.visibilityRevision },
   };
   return { document: updated, events: [event] };
 }

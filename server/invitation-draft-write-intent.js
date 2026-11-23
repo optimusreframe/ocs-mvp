@@ -1,0 +1,6 @@
+import{randomUUID}from'node:crypto';
+const operations=Object.freeze({create:'agency.invitation-draft.create',update:'agency.invitation-draft.update',cancel:'agency.invitation-draft.cancel'});
+export const invitationWriteKind=operation=>Object.keys(operations).find(kind=>operations[kind]===operation)??null;
+export const invitationWriteOperation=kind=>Object.hasOwn(operations,kind)?operations[kind]:null;
+export async function readInvitationWriteIntent(db,actor,kind,keyHash){return(await db.query('SELECT id,owner_membership_id AS "ownerMembershipId",draft_id AS "draftId",expected_version AS version,state,request_hash AS "requestHash",record_id AS "recordId" FROM invitation_draft_write_intents WHERE agency_id=$1 AND actor_id=$2 AND kind=$3 AND key_hash=$4',[actor.agencyId,actor.id,kind,keyHash])).rows[0]??null}
+export async function sealInvitationWriteIntent(db,actor,{kind,keyHash,draftId=null,version=null,state,requestHash=null,recordId=null}){const id=randomUUID();await db.query('INSERT INTO invitation_draft_write_intents(id,agency_id,actor_id,owner_membership_id,kind,key_hash,draft_id,expected_version,state,request_hash,record_id)VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[id,actor.agencyId,actor.id,actor.membershipId,kind,keyHash,draftId,version,state,requestHash,recordId]);return id}

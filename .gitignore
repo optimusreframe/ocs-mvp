@@ -1,5 +1,56 @@
+# Reproducible dependencies and generated output.
 node_modules/
 dist/
+.local-release/
+.checkpoint-publish/
+.checkpoint-local/
+.ocs-checkpoint-candidate
 .DS_Store
 *.zip
+*.log
+*.tmp
 .env*
+!/.env.example
+
+# Legacy development history stays local. Only reviewed docs may enter Git.
+*.md
+!/README.md
+!/PRIMERO-AQUI.md
+!/plan-siguientes-pasos.md
+!/CHECKPOINT-INCLUSIONES-EXCLUSIONES.md
+!/OCS_SCHEDULER_MIGRATION_RUNBOOK.md
+!/OCS_PRODUCTION_DECISION_REGISTER.md
+!/docs/**
+/docs/waves/local-archive/
+/docs/checkpoints/**/private/
+
+# Keep executable validation tools and their required source documents.
+/tasks/*
+!/tasks/generate-authorization-matrix.mjs
+!/tasks/contracts/
+/tasks/contracts/*
+!/tasks/contracts/ocs-core-api-draft.yaml
+!/tasks/security/
+/tasks/security/*
+!/tasks/security/build-audit-inventory.mjs
+!/tasks/security/persistence-retention-map.md
+!/tasks/acceptance/
+/tasks/acceptance/*
+!/tasks/acceptance/ac14-route-inventory.mjs
+!/tasks/acceptance/ac-crosswalk-t830.js
+!/tasks/acceptance/core-vertical-slice.md
+!/tasks/acceptance/ac-traceability.md
+!/tasks/local-release-gates/
+/tasks/local-release-gates/*
+!/tasks/local-release-gates/generate-gate-matrix.mjs
+
+# Reference maps only; never customer uploads or generated graph copies.
+/upload/
+/AUDITORIA_LOCAL_2026-11-11/
+!/Airtable/*.md
+/CLaim Wizard/*
+!/CLaim Wizard/00_LEEME.md
+!/CLaim Wizard/01_MAPA_PLATAFORMA.md
+!/CLaim Wizard/02_DOCUMENTOS_Y_TEMPLATE_ENGINE.md
+!/CLaim Wizard/03_REGLAS_Y_AUTOMATIZACIONES.md
+!/CLaim Wizard/04_GRAFO.md

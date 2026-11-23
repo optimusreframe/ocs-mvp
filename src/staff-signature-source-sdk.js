@@ -1,0 +1,25 @@
+import {closedAssetObject as assetClosed,clientAssetId as id} from './staff-client-asset-sdk.js';
+const bad=()=>{throw TypeError('Signature source could not be verified.');};
+const closed=(v,keys,optional=[])=>assetClosed(v,keys,optional)&&Reflect.ownKeys(v).every(k=>Object.getOwnPropertyDescriptor(v,k).enumerable);
+const cursor=v=>v===null||typeof v==='string'&&v.length>0&&v.length<=500;
+export function projectStaffSignatureSigners(value){
+ if(!Array.isArray(value)||Object.getPrototypeOf(value)!==Array.prototype||value.length<2||value.length>10||Reflect.ownKeys(value).length!==value.length+1)bad();
+ const signers=Array.from({length:value.length},(_,i)=>{const d=Object.getOwnPropertyDescriptor(value,String(i));if(!d||!Object.hasOwn(d,'value')||!d.enumerable)bad();const s=d.value;if(!closed(s,['kind','id'])||!['policyholder','agency_member'].includes(s.kind)||!id(s.id))bad();return Object.freeze({kind:s.kind,id:s.id});});
+ const first=signers.findIndex(s=>s.kind==='agency_member');if(first<=0||signers.slice(first).some(s=>s.kind!=='agency_member')||new Set(signers.map(s=>s.kind+':'+s.id)).size!==signers.length)bad();return Object.freeze(signers);
+}
+export const eligibleStaffSignatureDocument=d=>Boolean(d&&d.status==='available_internal'&&d.scanStatus==='clean'&&d.classification==='internal'&&d.visibility==='internal'&&!['policy_source','mortgage_statement'].includes(d.documentType));
+export function createStaffSignatureSourceSdk({read,documents}={}){
+ if(typeof read!=='function'||typeof documents!=='function')bad();
+ function options(claimId,value){if(!id(claimId)||!closed(value,['cursor','limit'])||!cursor(value.cursor)||!Number.isSafeInteger(value.limit)||value.limit<1||value.limit>100)bad();}
+ return Object.freeze({async current(input){
+  if(!closed(input,['approvalId','version','claimId','documentId'])||!id(input.approvalId)||!id(input.claimId)||!id(input.documentId)||!Number.isSafeInteger(input.version)||input.version<1)bad();
+  const ref=Object.freeze({...input}),row=await read('/v1/approvals/'+ref.approvalId+'/signature-source');
+  if(!closed(row,['approvalId','approvalVersion','claimId','source'])||row.approvalId!==ref.approvalId||row.claimId!==ref.claimId||!closed(row.source,['documentId','documentVersion','documentSha256','documentLabel']))bad();
+  if(row.approvalVersion!==ref.version)throw Object.assign(Error('The signature draft changed. Refresh its detail.'),{status:409,code:'SIGNATURE_SOURCE_CHANGED'});
+  const value=row.source;if(value.documentId!==ref.documentId||!Number.isSafeInteger(value.documentVersion)||value.documentVersion<1||typeof value.documentSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.documentSha256)||typeof value.documentLabel!=='string'||!value.documentLabel.trim()||value.documentLabel.length>255)bad();
+  return Object.freeze({approvalId:row.approvalId,approvalVersion:row.approvalVersion,claimId:row.claimId,source:Object.freeze({...value})});
+ },async documents(claimId,{cursor:nullCursor=null,limit=25}={}){options(claimId,{cursor:nullCursor,limit});const page=await documents(claimId,nullCursor,{status:'available_internal',classification:'internal',limit});if(!page||!Array.isArray(page.items)||!cursor(page.nextCursor))bad();return Object.freeze({items:Object.freeze(page.items.filter(eligibleStaffSignatureDocument)),nextCursor:page.nextCursor});},
+ async members(claimId,{cursor:nullCursor=null,limit=25}={}){options(claimId,{cursor:nullCursor,limit});const query=new URLSearchParams({limit:String(limit)});if(nullCursor)query.set('cursor',nullCursor);const page=await read('/v1/claims/'+claimId+'/signature-assignees?'+query);if(!closed(page,['claimId','region','items','nextCursor'])||page.claimId!==claimId||typeof page.region!=='string'||!/^[A-Z]{2}$/.test(page.region)||!cursor(page.nextCursor)||!Array.isArray(page.items)||page.items.length>limit||Reflect.ownKeys(page.items).length!==page.items.length+1)bad();const seen=new Set(),items=Array.from({length:page.items.length},(_,i)=>{const d=Object.getOwnPropertyDescriptor(page.items,String(i));if(!d||!Object.hasOwn(d,'value')||!d.enumerable)bad();const m=d.value;if(!closed(m,['membershipId','role'])||!id(m.membershipId)||!['agency_admin','adjuster'].includes(m.role)||seen.has(m.membershipId))bad();seen.add(m.membershipId);return Object.freeze({...m});});return Object.freeze({claimId,region:page.region,items:Object.freeze(items),nextCursor:page.nextCursor});},
+ async policyholders(claimId){if(!id(claimId))bad();const row=await read('/v1/claims/'+claimId);for(const k of ['id','policyholderIds'])if(!row||!Object.hasOwn(row,k)||!Object.hasOwn(Object.getOwnPropertyDescriptor(row,k),'value'))bad();if(row.id!==claimId||!Array.isArray(row.policyholderIds)||row.policyholderIds.length>10||Reflect.ownKeys(row.policyholderIds).length!==row.policyholderIds.length+1)bad();const ids=Array.from({length:row.policyholderIds.length},(_,i)=>{const d=Object.getOwnPropertyDescriptor(row.policyholderIds,String(i));if(!d||!Object.hasOwn(d,'value')||!id(d.value))bad();return d.value;});if(new Set(ids).size!==ids.length)bad();return Object.freeze({claimId,policyholderIds:Object.freeze(ids)});}
+ });
+}

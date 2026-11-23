@@ -1,8 +1,6 @@
 name: Deploy OCS demo to GitHub Pages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +18,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Block development Markdown from GitHub
+        run: node scripts/check-no-markdown-in-git.js
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:

@@ -1,0 +1,101 @@
+name: OCS CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ocs-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify CI gates and deployment boundary
+        run: npm run check:ci-workflow
+
+      - name: Run domain tests
+        run: npm run test:domain
+
+      - name: Run UI contract tests
+        run: npm run test:ui-contracts
+
+      - name: Run loopback API version and contract probe tests
+        run: npm run test:local-api-contract
+
+      - name: Run local database safety tests
+        run: npm run test:local-database-boundary
+
+      - name: Run Markdown publication guard tests
+        run: npm run test:publication-guard
+
+      - name: Run API test runner safety tests
+        run: npm run test:api-runner
+
+      - name: Run export serializer tests
+        run: npm run test:exports
+
+      - name: Run notification encryption tests
+        run: npm run test:notifications
+
+      - name: Run backup and restore boundary tests
+        run: npm run test:backup-integrity
+
+      - name: Run document scanner boundary tests
+        run: npm run test:scanner
+
+      - name: Run private storage reconciliation tests
+        run: npm run test:storage
+
+      - name: Run least-privilege worker role tests
+        run: npm run test:worker-roles
+
+      - name: Run scheduled automation worker boundary tests
+        run: npm run test:automation-schedule-worker
+
+      - name: Run policy extraction provider boundary tests
+        run: npm run test:policy-extraction-provider
+
+      - name: Run production runtime boundary tests
+        run: npm run test:production-boundary
+
+      - name: Run disposable control plane PostgreSQL smoke tests
+        run: npm run test:control-plane-postgres
+
+      - name: Start isolated PostgreSQL for API tests
+        run: npm run db:up
+
+      - name: Run API and database tests
+        run: npm run test:api
+
+      - name: Rehearse encrypted database and private-storage restore
+        run: npm run db:backup:rehearsal
+
+      - name: Build and check publication boundaries
+        run: npm run build
+
+      - name: Verify release bundle integrity and fail-closed runtime
+        run: npm run verify:local-release
+
+      - name: Stop isolated PostgreSQL
+        if: always()
+        run: docker compose -f server/docker-compose.yml down

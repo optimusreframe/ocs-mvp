@@ -1,0 +1,7 @@
+import{randomUUID}from'node:crypto';
+const kinds=new Set(['update','submit','review','apply']);
+export const policyDraftWriteOperation=kind=>kinds.has(kind)?'policy.extraction.'+kind:null;
+export const policyDraftWriteKind=operation=>operation?.startsWith('policy.extraction.')&&kinds.has(operation.slice(18))?operation.slice(18):null;
+export async function readPolicyDraftWriteIntent(db,actor,kind,keyHash){return(await db.query('SELECT id,client_id AS "clientId",document_id AS "documentId",draft_id AS "draftId",expected_version AS version,state,request_hash AS "requestHash",applied_refs AS "appliedRefs" FROM policy_extraction_write_intents WHERE agency_id=$1 AND actor_id=$2 AND kind=$3 AND key_hash=$4',[actor.agencyId,actor.id,kind,keyHash])).rows[0]??null;}
+export function policyDraftWriteSnapshot(intent,kind){return kind==='apply'?{draft:{id:intent.draftId},applied:intent.appliedRefs}:{id:intent.draftId};}
+export async function sealPolicyDraftWriteIntent(db,actor,{kind,keyHash,clientId,documentId,draftId,version,state,requestHash=null,snapshot=null}){const id=randomUUID(),appliedRefs=state==='committed'&&kind==='apply'?snapshot.applied:{};await db.query('INSERT INTO policy_extraction_write_intents(id,agency_id,actor_id,kind,key_hash,client_id,document_id,draft_id,expected_version,state,request_hash,applied_refs) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)',[id,actor.agencyId,actor.id,kind,keyHash,clientId,documentId,draftId,version,state,requestHash,JSON.stringify(appliedRefs)]);return id;}

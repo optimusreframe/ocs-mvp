@@ -1,0 +1,5 @@
+import{randomUUID}from'node:crypto';
+export const noteWriteKind=operation=>operation==='claim-note.create'?'create':operation==='claim-note.update'?'update':null;
+export const noteWriteOperation=kind=>kind==='create'?'claim-note.create':kind==='update'?'claim-note.update':null;
+export async function readNoteWriteIntent(db,actor,kind,keyHash){return(await db.query('SELECT id,claim_id AS "claimId",target_id AS "targetId",expected_version AS version,state,request_hash AS "requestHash",record_id AS "recordId" FROM claim_note_write_intents WHERE agency_id=$1 AND actor_id=$2 AND kind=$3 AND key_hash=$4',[actor.agencyId,actor.id,kind,keyHash])).rows[0]??null}
+export async function sealNoteWriteIntent(db,actor,{kind,keyHash,claimId,targetId=null,version=null,state,requestHash=null,recordId=null}){const id=randomUUID();await db.query('INSERT INTO claim_note_write_intents(id,agency_id,actor_id,kind,key_hash,claim_id,target_id,expected_version,state,request_hash,record_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[id,actor.agencyId,actor.id,kind,keyHash,claimId,targetId,version,state,requestHash,recordId]);return id}

@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createStaffDocumentCreationFlow} from './staff-document-creation-flow.js';
+test('Session retirement after metadata dispatch cannot advance a late committed response to file bytes',async()=>{
+ const claimId='61111111-1111-4111-8111-111111111111',clientId='21111111-1111-4111-8111-111111111111',auth={mode:'workspace-unavailable',selectedAgency:{agencyId:'11111111-1111-4111-8111-111111111111',membershipId:'71111111-1111-4111-8111-111111111111',role:'adjuster'}},map=new Map(),store={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+ let active=true,resolve,started,bytes=0;const entered=new Promise(r=>started=r),metadata=new Promise(r=>resolve=r),client={readCapabilitiesSnapshot:async()=>({role:'adjuster',capabilities:['claims.read','documents.read','documents.write']}),readClaimDocumentContext:async()=>({claimId,clientId}),createClaimDocument:async()=>{started();return metadata;},documentCreation:async()=>{throw Error('A retired response must not even start lookup.');}};
+ const flow=createStaffDocumentCreationFlow({client,claimId,clientId,getContext:()=>auth,current:()=>active,getStorage:()=>store,onCommitted:async()=>{bytes++;}});assert.equal(await flow.review({name:'Synthetic.pdf',type:'application/pdf',size:32,arrayBuffer(){}},'estimate','internal'),true);const pending=flow.confirm();await entered;active=false;resolve({id:'d1950000-1111-4111-8111-111111111111'});assert.equal(await pending,false);assert.equal(bytes,0);assert.equal(map.size,1,'correlation survives session retirement; the server may have committed metadata');
+});

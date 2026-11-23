@@ -1,0 +1,1 @@
+export function visibleStaffChecklistConfirmation(context){const value=context.staffChecklistConfirmed;return value?.belongsTo()&&context.staffCapabilitiesVerified&&context.staffTasksRead&&(!context.staffClaimDetailReadIdentity||context.staffClaimDetailReadIdentity.current())?value.item:null;}

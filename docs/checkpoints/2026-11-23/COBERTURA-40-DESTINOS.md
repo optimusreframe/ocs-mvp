@@ -1,0 +1,55 @@
+# Cobertura de los 40 destinos · checkpoint 2026-11-23
+
+El alcance conserva siete grupos y cuarenta destinos. Las categorías Release 1/Después/gated no eliminan módulos. Ninguno se considera aceptado integralmente para producción por tener código, una pantalla demo o tests locales. Fuente de criterios: matriz local T2372 y plan inicial aprobado.
+
+| # | Destino | Prioridad original | Criterio de aceptación preservado | Estado del checkpoint |
+|---:|---|---|---|---|
+| 1 | Inicio / Dashboard de agencia | Release 1 | Indicadores conectados se derivan solo de claims y tareas visibles para la membresía activa; filtros y enlaces conservan tenant. La maqueta está identificada por separado. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 2 | Inicio / Bandeja de prioridades | Release 1 | Cada prioridad abre el registro autorizado y explica su motivo; una acción completada desaparece/actualiza sin duplicarse. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 3 | Inicio / Actividad reciente | Release 1 | Actividad limitada por tenant, claim y clasificación; sin datos de otros expedientes. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 4 | Claims y clientes / Claims / cartera | Release 1 | Búsqueda, filtros y paginación mantienen alcance tenant; no filtran campos restringidos. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 5 | Claims y clientes / Detalle de claim | Release 1 | Pestañas respetan permisos y claim activo; edición valida versión y registra cambio auditable. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 6 | Claims y clientes / Archivo de claims cerrados | Release 1 | Cierre/reapertura aplica política aprobada, conserva historial y no elimina físicamente el expediente. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 7 | Claims y clientes / Perfil 360 de cliente | Release 1 | Contacto, propiedades, pólizas e hipotecas muestran solo campos aprobados por rol y vínculo vigente. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 8 | Claims y clientes / Base de datos configurable | Release 1 | Campos/vistas con esquema validado, migración segura y permisos por campo; no alterar claims existentes por sorpresa. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 9 | Claims y clientes / Propiedades, pólizas y carriers | Release 1 | Relaciones se mantienen por claim/cliente; acceso a números de póliza y mortgage sujeto a clasificación ratificada. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 10 | Operaciones / Tareas / To-dos | Release 1 | Crear, asignar, editar y completar con permiso; tareas vinculadas a claim no filtran datos del claim. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 11 | Operaciones / Tablero Kanban | Release 1 | Cambios de columna siguen transiciones válidas; actualización concurrente informa conflicto sin sobrescribir. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 12 | Operaciones / Workflow / process builder | Release 1 básico | Publicación versionada; workflow activo, transiciones y requisitos de documentos quedan auditados. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 13 | Operaciones / Reglas y automatizaciones | Después | Simulación previa, versión, idempotencia, owner y aprobación humana para efectos externos. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 14 | Operaciones / Calendario y recordatorios | Release 1 | Eventos tenant-scoped y zona horaria definida; recordatorios externos apagados hasta integración aprobada. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 15 | Comunicaciones / Email workspace | Después + gated | Sincronización, acceso a adjuntos, retención y matching definidos; envío exige conexión/consentimiento aprobados. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 16 | Comunicaciones / Otros emails sin relación | Después + gated | Elementos sin match quedan en cuarentena/draft; no se atribuyen automáticamente a un cliente. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 17 | Comunicaciones / Llamadas y SMS | Después + gated | Historial vinculado con alcance y procedencia; permisos de escucha/descarga y consentimiento aprobados. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 18 | Comunicaciones / Aprobaciones externas | Después + gated | Solicitante no se autoaprueba; decisión con nota, actor y estado; aprobar no envía hasta autorización separada. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 19 | Comunicaciones / Soporte y handoff | Después | Bandejas visibles por capacidad efectiva; respuestas/datos ligados al expediente correcto y auditados. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 20 | Expedientes y portales / Documentos por claim | Release 1 básico | Carga en cuarentena, clasificación, escaneo, publicación explícita y descarga scoped con auditoría. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 21 | Expedientes y portales / Templates y mapeo PDF | Release 1 básico | Plantilla versionada, campos mapeados y vista previa; generación no firma ni envía por sí sola. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 22 | Expedientes y portales / Firmas electrónicas demo | Después + gated | Proveedor/legalidad, identidad firmante, evidencia y revocación definidos; firma demo no se presenta como vinculante. | Preparación/demo; proveedor y validez legal pendientes. |
+| 23 | Expedientes y portales / Portal del cliente | Release 1 básico | Acceso no enumerable, claims vinculados y documentos publicados únicamente; OTP/recovery/rate limits aprobados. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 24 | Expedientes y portales / Portal mitigation partner | Después | Partner limitado al share vigente; expiración/revocación y documentos/acciones permitidos verificables. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 25 | Finanzas e inteligencia / Mirror contable · Dashboard | Solo lectura | Solo lectura; origen, fecha de sincronización, conciliaciones y desfases visibles, sin escribir en Sheets. | Mirror local de lectura; fuente y operación productiva pendientes. |
+| 26 | Finanzas e inteligencia / Leads | Solo lectura | Consentimiento y reglas de conversión; leads aislados de expedientes hasta aprobación. | Fuentes/drafts locales; conversión y consentimiento pendientes. |
+| 27 | Finanzas e inteligencia / Transactions | Solo lectura | Datos de demo hasta definir source of truth, acceso financiero, auditoría y conciliación. | Fuentes sintéticas; contabilidad productiva no ratificada. |
+| 28 | Finanzas e inteligencia / Gastos | Solo lectura | Separar gasto operativo/IA; no almacenar ni mostrar datos bancarios sin política y permisos. | Modelo local; políticas y fuente productiva pendientes. |
+| 29 | Finanzas e inteligencia / Entradas | Solo lectura | Métricas solo con denominadores definidos; exportación y acceso financiero aprobados. | Lecturas locales; métricas productivas pendientes. |
+| 30 | Finanzas e inteligencia / Reportes y KPIs | Release 1 básico | Totales reproducibles desde datos autorizados; filtros respetan tenant, periodo y rol. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 31 | Finanzas e inteligencia / OCS Intelligence / AI | Después + gated | Fuentes autorizadas, retención, costos, límites, evaluación y revisión humana para acciones/drafts. | Contratos/propuestas locales; proveedor y presupuesto gated. |
+| 32 | Configuración y administración / Usuarios, roles y permisos | Release 1 | Ciclo de membresía definido; mínimo privilegio, revocación de sesión y guard server-side comprobados. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 33 | Configuración y administración / Branding de agencia y portal | Release 1 | Branding aislado por tenant; no puede cambiar dominio, identidad ni política de publicación. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 34 | Configuración y administración / Integraciones simuladas | Después + gated | Estado simulado etiquetado; credenciales en vault y scopes revisados antes de una integración real. | Catálogo/adaptadores; cuentas externas sin conectar. |
+| 35 | Configuración y administración / Centro de importación | Después | Dry-run, mapeo, duplicados, conflictos, rollback y aprobación por tenant antes de importar. | T2370–T2372 locales; T2373 WIP y aceptación integral pendientes. |
+| 36 | Configuración y administración / Configuración offline | Después | Alcance offline y datos cacheados definidos; borrado/revocación y sincronización en conflicto probados. | Demo/contratos; alcance offline y sincronización pendientes. |
+| 37 | Configuración y administración / Backups y retención | Después | RPO/RTO, cifrado, retención, restauración probada y responsabilidad de borrado aprobados. | Implementación/evidencia local; aceptación integral y despliegue pendientes. |
+| 38 | Configuración y administración / Acceso temporal superadmin | Después + gated | Break-glass con aprobación dual, tiempo limitado, motivo, auditoría y revisión posterior. | Contratos locales; operación break-glass productiva pendiente. |
+| 39 | Configuración y administración / Superadmin OCS / agencias | Después | Separación OCS global/tenant; soporte sin acceso por defecto a contenido de clientes. | Control plane local; operación global productiva pendiente. |
+| 40 | Configuración y administración / Billing y créditos IA demo | Después + gated | Medición verificable, límites por tenant, moneda/impuestos y política de reembolso definidos. | Demo/medición local; cobros y presupuesto pendientes. |
+
+## Lectura correcta del estado
+
+- Demo: permite explorar diseño con datos sintéticos; no acredita persistencia ni proveedores.
+- Staff/API local: sesiones y contratos locales, PostgreSQL, permisos y procesos según pruebas identificadas; no equivalen a un despliegue operativo.
+- Módulo 35: T2370–T2372 cerrados como slices locales; T2373 está en trabajo y sólo tiene 20 modelos nuevos aprobados al inicio del checkpoint, sin cierre de navegador/HTTP del nuevo writer.
+- Finanzas 25–29: mirror de fuentes sintéticas y anotaciones separadas; no contabilidad autorizada ni sincronización de Google Sheets en vivo.
+- Firmas, SMS/voz/email, IA, billing y conectores siguen gated; no inferir servicio real de sus vistas/adaptadores.
+- Los 47 gates de release conservan el último corte: 0 PASS, 40 BLOCKED, 7 NOT_VERIFIED. No convertir pruebas sintéticas en evidencia productiva.

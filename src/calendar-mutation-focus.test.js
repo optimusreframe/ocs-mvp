@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { captureCalendarMutationFocus,hasActiveCalendarReplacementFocus } from './calendar-mutation-focus.js';
+import { persistCalendarMutation } from './calendar-mutation-attempt.js';
+function fixture(){
+ const listeners=new Map(),body={},doc={body,addEventListener:(k,v)=>listeners.set(k,v),removeEventListener:k=>listeners.delete(k)};
+ const panel={dataset:{calendarFocusPanel:'staff'},isConnected:true,closest:()=>null,getClientRects:()=>[{}]};
+ const node=(key,extra={})=>({dataset:{calendarFocusKey:key,...extra},isConnected:true,closest:()=>null,getClientRects:()=>[{}],focus(){doc.activeElement=this}});
+ const exact=node('complete:a'),title=node('record:event:a'),fallback=node('filter',{calendarFocusFallback:''});
+ let targets=[exact,title,fallback];panel.querySelectorAll=()=>targets;doc.querySelectorAll=()=>[panel];
+ const origin=node('complete:a',{calendarFocusRecord:'event:a'});origin.closest=()=>panel;origin.contains=()=>false;doc.activeElement=origin;
+ return {doc,origin,exact,title,fallback,panel,listeners,setTargets:v=>targets=v,remove(){origin.isConnected=false;doc.activeElement=body}};
+}
+for(const mode of ['exact','record','empty'])test(`Calendar replacement chooses ${mode} after final render`,()=>{
+ const h=fixture(),focus=captureCalendarMutationFocus(h.doc,()=>true);if(mode==='record')h.setTargets([h.title,h.fallback]);if(mode==='empty')h.setTargets([h.fallback]);h.remove();focus.restore();assert.equal(h.doc.activeElement,mode==='exact'?h.exact:mode==='record'?h.title:h.fallback);focus.dispose();assert.equal(h.listeners.size,0);
+});
+for(const mode of ['stale','pointer','focus','connected','active-other','hidden','inert','no-layout','disabled','other-panel'])test(`Calendar prevents restoration for ${mode}`,()=>{
+ const h=fixture(),focus=captureCalendarMutationFocus(h.doc,()=>mode!=='stale');
+ if(mode==='pointer')h.listeners.get('pointerdown')({target:{}});if(mode==='focus')h.listeners.get('focusin')({target:{}});
+ h.remove();if(mode==='connected')h.origin.isConnected=true;if(mode==='active-other')h.doc.activeElement={};
+ if(['hidden','inert','no-layout','disabled'].includes(mode)){h.setTargets([h.exact]);if(mode==='disabled')h.exact.disabled=true;else if(mode==='no-layout')h.exact.getClientRects=()=>[];else h.exact.closest=()=>({})}
+ if(mode==='other-panel')h.panel.dataset.calendarFocusPanel='local';focus.restore();assert.notEqual(h.doc.activeElement,h.exact);assert.notEqual(h.doc.activeElement,h.title);assert.notEqual(h.doc.activeElement,h.fallback);focus.dispose();assert.equal(h.listeners.size,0);
+});
+test('Calendar absent focus does not install listeners',()=>{const h=fixture();h.doc.activeElement=h.doc.body;const focus=captureCalendarMutationFocus(h.doc,()=>true);focus.restore();focus.dispose();assert.equal(h.listeners.size,0)});
+test('Calendar render ownership remains until disposal while restoration still respects user pointer and focus cancellation',()=>{for(const kind of ['pointerdown','focusin']){const h=fixture(),focus=captureCalendarMutationFocus(h.doc,()=>true);assert.equal(hasActiveCalendarReplacementFocus(h.doc),true);h.listeners.get(kind)({target:{}});h.remove();assert.equal(hasActiveCalendarReplacementFocus(h.doc),true);assert.equal(focus.restore(),false);assert.equal(h.doc.activeElement,h.doc.body);focus.dispose();assert.equal(hasActiveCalendarReplacementFocus(h.doc),false);assert.equal(h.listeners.size,0)}});
+test('Calendar render ownership follows current Claim agency role generation and read authority and never crosses documents',()=>{for(const boundary of ['claim','agency','role','generation','read']){const h=fixture(),context={claim:'claim-a',agency:'agency-a',role:'adjuster',generation:1,read:true},before={...context},focus=captureCalendarMutationFocus(h.doc,()=>Object.keys(before).every(k=>context[k]===before[k]));assert.equal(hasActiveCalendarReplacementFocus(h.doc),true);assert.equal(hasActiveCalendarReplacementFocus(fixture().doc),false);context[boundary]=boundary==='read'?false:'changed';h.remove();assert.equal(hasActiveCalendarReplacementFocus(h.doc),false);assert.equal(focus.restore(),false);focus.dispose();assert.equal(h.listeners.size,0)}});
+test('nested body captures add no ownership and release cannot remove an independent active Calendar capture',()=>{const h=fixture(),first=captureCalendarMutationFocus(h.doc,()=>true);h.remove();const nested=captureCalendarMutationFocus(h.doc,()=>true);nested.dispose();assert.equal(hasActiveCalendarReplacementFocus(h.doc),true);first.dispose();assert.equal(hasActiveCalendarReplacementFocus(h.doc),false);assert.equal(h.listeners.size,0)});
+test('local demo Calendar replacement never suppresses Staff gate autofocus and preserves its own core restoration',()=>{const h=fixture();h.panel.dataset.calendarFocusPanel='local';const focus=captureCalendarMutationFocus(h.doc,()=>true);assert.equal(hasActiveCalendarReplacementFocus(h.doc),false);h.remove();assert.equal(focus.restore(),true);assert.equal(h.doc.activeElement,h.exact);focus.dispose();assert.equal(h.listeners.size,0)});
+test('only a successful current Staff restoration centers its target to allow later notice layout expansion',()=>{for(const kind of ['success','pointer','stale']){const h=fixture(),scroll=[];h.exact.scrollIntoView=value=>scroll.push(value);const focus=captureCalendarMutationFocus(h.doc,()=>kind!=='stale');if(kind==='pointer')h.listeners.get('pointerdown')({target:{}});h.remove();focus.restore();assert.deepEqual(scroll,kind==='success'?[{block:'center',inline:'nearest'}]:[]);focus.dispose()}});
+test('a real Calendar render capture releases ownership and listeners when the mutation renderer throws',async()=>{const h=fixture();await assert.rejects(persistCalendarMutation({}, {state:{},current:()=>true,allowed:()=>true,captureFocus:()=>captureCalendarMutationFocus(h.doc,()=>true),render(){throw Error('Synthetic renderer failure')},request:async()=>({}),committed:async()=>{},refresh:async()=>{},denied:async()=>{},conflict:async()=>{}}),/Synthetic renderer/);assert.equal(hasActiveCalendarReplacementFocus(h.doc),false);assert.equal(h.listeners.size,0)});
+test('Calendar mutation restores after the final render and always disposes, including stale or renderer failures',async()=>{
+ for(const mode of ['success','stale','first-render-error','final-render-error']){
+  const calls=[],state={},operation={};let current=true,renders=0;
+  const options={state,current:()=>current,allowed:()=>true,captureFocus:()=>({restore:()=>calls.push('focus'),dispose:()=>calls.push('dispose')}),render:()=>{calls.push('render');renders++;if(mode==='first-render-error'&&renders===1||mode==='final-render-error'&&renders===2)throw Error('renderer');},request:async()=>{calls.push('request');if(mode==='stale')current=false;return{}},committed:async()=>{},refresh:async()=>calls.push('refresh'),denied:async()=>{},conflict:async()=>{}};
+  if(mode.includes('render-error'))await assert.rejects(persistCalendarMutation(operation,options),/renderer/);else await persistCalendarMutation(operation,options);
+  assert.equal(calls.at(-1),'dispose');if(mode==='success')assert.deepEqual(calls.slice(-3),['render','focus','dispose']);if(mode==='stale'||mode==='final-render-error')assert.ok(!calls.includes('focus'));if(mode==='first-render-error')assert.ok(!calls.includes('request'));
+ }
+});
+test('an explicit current action origin can select a different replacement key while retaining the core BODY guard',()=>{for(const mode of ['body','other-focus']){const h=fixture();h.doc.activeElement=h.doc.body;const focus=captureCalendarMutationFocus(h.doc,()=>true,{origin:h.origin,targetKey:h.title.dataset.calendarFocusKey});h.remove();if(mode==='other-focus')h.doc.activeElement={};assert.equal(focus.restore(),mode==='body');if(mode==='body')assert.equal(h.doc.activeElement,h.title);focus.dispose();assert.equal(h.listeners.size,0)}});

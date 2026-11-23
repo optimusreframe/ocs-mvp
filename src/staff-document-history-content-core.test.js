@@ -1,0 +1,21 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {setup,claimId,agencyId,deferred} from './staff-core-claim-test-fixture.js';
+import {createStaffDocumentHistorySdk} from './staff-document-history-sdk.js';
+import {historicalDocumentAttachment} from './staff-document-history-content.js';
+const documentId='d2090000-1111-4111-8111-111111111111',artifact='e2090000-1111-4111-8111-111111111111';
+const item=()=>({id:artifact,documentRevisionAtObservation:2,fileName:'Synthetic Core.pdf',mediaType:'application/pdf',byteSize:4,documentType:'other',classification:'internal',origin:'write_observation',observedAt:'2026-11-17T00:00:00Z',isCurrent:false});
+function harness({hold=false}={}){
+ const entered=deferred(),chunk=deferred();let reads=0,cancel=0,released=0;
+ const h=setup({capabilities:['claims.read','documents.read'],client:{
+  documentHistory:async({current})=>createStaffDocumentHistorySdk({agencyId,current,fetchImpl:async()=>{
+   reads++;let step=0;
+   const reader={read:async()=>{if(step++===0){entered.resolve();return hold?chunk.promise:{done:false,value:new Uint8Array(4)};}return{done:true};},cancel:async()=>{cancel++;},releaseLock:()=>{released++;}};
+   return {status:200,headers:new Headers({'content-type':'application/pdf','content-length':'4',etag:'"'+artifact+'"','content-disposition':historicalDocumentAttachment(item().fileName).header,'cache-control':'private, no-store',pragma:'no-cache','x-content-type-options':'nosniff',vary:'Cookie, X-OCS-Agency-Id'}),body:{getReader:()=>reader}};
+  }})
+ }});
+ return {...h,entered,chunk,count:()=>({reads,cancel,released})};
+}
+function retire(c,k){if(k==='auth')c.staffAuthSession.snapshot={...c.staffAuthSession.snapshot};else if(k==='agency')c.staffAuthSession.snapshot.selectedAgency.agencyId=artifact;else if(k==='membership')c.staffAuthSession.snapshot.selectedAgency.membershipId=artifact;else if(k==='role')c.staffAuthSession.snapshot.selectedAgency.role='assistant';else if(k==='mode')c.staffAuthSession.snapshot.mode='signed-out';else if(k==='claim-generation')c.staffClaimsGeneration++;else if(k==='claim')c.staffClaimsRequestedClaimId=artifact;else if(k==='client')c.staffClaimsSelectedClientId=artifact;else if(k==='document-generation')c.staffDocumentReadGeneration++;else if(k==='panel')c.staffClaimDocumentPanel={replacement:true};else if(k==='read')c.staffDocumentsRead=false;else c.staffCapabilitiesVerified=false;}
+test('Historical binary download obeys every existing Core identity/Claim/Client/document/read lease before transport',async()=>{for(const kind of ['auth','agency','membership','role','mode','claim-generation','claim','client','document-generation','panel','read','verified']){const h=harness();await h.load();const sdk=await h.calls.panels[0].client.documentHistory({current:()=>true});retire(h.ctx,kind);await assert.rejects(sdk.downloadArtifact(claimId,documentId,item()),{code:'STAFF_DOCUMENT_HISTORY_CONTEXT_CHANGED'});assert.equal(h.count().reads,0,kind);}});
+test('Core/consumer retirement during binary stream cancels/releases without returning Blob or another request',async()=>{for(const kind of ['document-generation','read','consumer']){const h=harness({hold:true});await h.load();let live=true;const sdk=await h.calls.panels[0].client.documentHistory({current:()=>live}),pending=sdk.downloadArtifact(claimId,documentId,item());await h.entered.promise;if(kind==='consumer')live=false;else retire(h.ctx,kind);h.chunk.resolve({done:false,value:new Uint8Array(4)});await assert.rejects(pending,{code:'STAFF_DOCUMENT_HISTORY_CONTEXT_CHANGED'});assert.deepEqual(h.count(),{reads:1,cancel:1,released:1});}});
+test('Read-only Core permits exact binary reads during custom-value pending, while read capability still cannot be supplied by consumer',async()=>{const h=harness();await h.load();h.ctx.staffDocumentsWrite=false;h.ctx.staffClaimDetailReadIdentity.customValuesRefresh=true;const sdk=await h.calls.panels[0].client.documentHistory({current:()=>true}),r=await sdk.downloadArtifact(claimId,documentId,item());assert.equal(r.artifactId,artifact);assert.equal(r.blob.size,4);h.ctx.staffDocumentsRead=false;await assert.rejects(sdk.downloadArtifact(claimId,documentId,item()),{code:'STAFF_DOCUMENT_HISTORY_CONTEXT_CHANGED'});assert.equal(h.count().reads,1);});

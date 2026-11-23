@@ -1,0 +1,46 @@
+BEGIN;
+
+CREATE FUNCTION ocs_audit_access_policy_shape_is_safe(p_event_type text,p_changes jsonb)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path=pg_catalog,public
+AS $$
+DECLARE
+  actual_keys text[];
+BEGIN
+  IF p_event_type NOT IN ('agency.access-policy.updated','agency.membership.updated','agency.role_capabilities.updated') THEN RETURN true; END IF;
+  IF jsonb_typeof(p_changes)<>'object' THEN RETURN false; END IF;
+  SELECT COALESCE(array_agg(object_key ORDER BY object_key),ARRAY[]::text[])
+  INTO actual_keys
+  FROM jsonb_object_keys(p_changes) AS keys(object_key);
+
+  CASE p_event_type
+    WHEN 'agency.access-policy.updated' THEN RETURN actual_keys=ARRAY['changedScopes','role']::text[];
+    WHEN 'agency.membership.updated' THEN RETURN actual_keys=ARRAY['fromRole','fromStatus','toRole','toStatus']::text[];
+    WHEN 'agency.role_capabilities.updated' THEN RETURN actual_keys=ARRAY['addedCapabilities','removedCapabilities','role']::text[];
+    ELSE RETURN false;
+  END CASE;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION ocs_audit_changes_are_safe(p_event_type text,p_changes jsonb)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path=pg_catalog,public
+AS $$
+  SELECT p_event_type IS NOT NULL
+    AND jsonb_typeof(p_changes)='object'
+    AND ocs_audit_json_value_is_safe(p_event_type,p_changes,0)
+    AND ocs_audit_event_shape_is_safe(p_event_type,p_changes)
+    AND ocs_audit_claim_transition_shape_is_safe(p_event_type,p_changes)
+    AND ocs_audit_approval_shape_is_safe(p_event_type,p_changes)
+    AND ocs_audit_document_shape_is_safe(p_event_type,p_changes)
+    AND ocs_audit_access_policy_shape_is_safe(p_event_type,p_changes)
+$$;
+
+REVOKE ALL ON FUNCTION ocs_audit_access_policy_shape_is_safe(text,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ocs_audit_changes_are_safe(text,jsonb) FROM PUBLIC;
+
+COMMIT;

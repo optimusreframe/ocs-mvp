@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createStaffClientAssetSdk,projectClientAssetHistory} from './staff-client-asset-sdk.js';
+import {createStaffClientAssetHistory,renderStaffClientAssetHistory} from './staff-client-asset-history.js';
+import {sourceDocument} from './staff-document-source-test-fixture.js';
+import {sharedText} from './staff-shared-view-dom-fixture.js';
+const agency='11111111-1111-4111-8111-111111111111',member='71111111-1111-4111-8111-111111111111',clientId='21111111-1111-4111-8111-111111111111',assetId='31111111-1111-4111-8111-111111111111',eventId='41111111-1111-4111-8111-111111111111',other='51111111-1111-4111-8111-111111111111';
+const event={id:eventId,eventType:'property.updated',result:'success',occurredAt:'2026-11-19T00:00:00.123456Z',changedFields:['city']},page={clientId,entity:'property',assetId,items:[event],nextCursor:null},fail=status=>Object.assign(Error('PRIVATE error'),{status});
+function fixture(){let auth={mode:'workspace-unavailable',selectedAgency:{agencyId:agency,membershipId:member,role:'adjuster'}},caps=['clients.read','activity.read'],owner=true,blocked=false,hook=null,result=page;const calls=[],denied=[];const client={readCapabilitiesSnapshot:async()=>{calls.push('caps');return{role:'adjuster',capabilities:caps,accessPolicy:{clientScope:'assigned_or_created'}}},readClient:async()=>{calls.push('parent');return{id:clientId,status:'active'}},clientAssets:()=>({read:async()=>{calls.push('asset');return{id:assetId,clientId,status:'active'}},history:async(...args)=>{calls.push(['history',...args]);return hook?hook():projectClientAssetHistory(result,clientId,'property',assetId)}})};const reader=createStaffClientAssetHistory({client,clientId,entity:'property',assetId,getContext:()=>auth,current:()=>owner,blocked:()=>blocked,onDenied:async(e,parent)=>denied.push([e.status,parent])});return{reader,client,calls,denied,setCaps:x=>caps=x,setResult:x=>result=x,setHook:x=>hook=x,changeOwner(){auth={...auth,selectedAgency:{...auth.selectedAgency}}},setOwner:x=>owner=x,setBlocked:x=>blocked=x};}
+test('Asset history SDK closes the exact resource/query/DTO and never dispatches mutations',async()=>{
+ const calls=[],sdk=createStaffClientAssetSdk({read:async p=>{calls.push(p);return page},write:()=>assert.fail('history may not write')});const result=await sdk.history(clientId,'property',assetId,{limit:1,cursor:'bound opaque'});assert.ok(calls[0].includes('/assets/property/'+assetId+'/history?limit=1&cursor=bound+opaque'));assert.ok(Object.isFrozen(result)&&Object.isFrozen(result.items)&&Object.isFrozen(result.items[0].changedFields));
+ for(const bad of [{...page,clientId:other},{...page,entity:'policy'},{...page,assetId:other},{...page,raw:'PRIVATE'},{...page,items:[{...event,policyNumber:'PRIVATE'}]},{...page,items:[{...event,changedFields:['policyNumber']}]},{...page,items:[{...event,eventType:'policy.updated'}]},{...page,items:[event,event]}])assert.throws(()=>projectClientAssetHistory(bad,clientId,'property',assetId));
+ await assert.rejects(sdk.history(clientId,'property',assetId,{limit:101}));await assert.rejects(sdk.history(clientId,'mortgage',assetId));assert.equal(calls.length,1);
+});
+test('History reads current capabilities, parent and exact asset before every page and closes without persistent state',async()=>{
+ const h=fixture();assert.equal(await h.reader.refresh(),true);assert.deepEqual(h.calls.slice(0,3),['caps','parent','asset']);assert.equal(h.reader.state.items[0].id,eventId);h.reader.close();assert.deepEqual(h.reader.state.items,[]);h.reader.dispose();assert.equal(await h.reader.refresh(),false);
+});
+test('Current capability loss redacts history and source404 does not manufacture a Client denial',async()=>{
+ const h=fixture();await h.reader.refresh();h.setCaps(['clients.read']);assert.equal(await h.reader.refresh(),false);assert.equal(h.reader.state.error,'denied');assert.deepEqual(h.reader.state.items,[]);assert.deepEqual(h.denied,[]);h.setCaps(['clients.read','activity.read']);h.setHook(()=>{throw fail(404)});assert.equal(await h.reader.refresh(),false);assert.deepEqual(h.denied,[]);
+ h.setCaps(['activity.read']);assert.equal(await h.reader.refresh(),false);assert.deepEqual(h.denied,[[403,true]]);
+});
+test('Close, owner replacement and sibling write blocking fence a late history response',async()=>{
+ for(const change of ['close','owner','blocked']){const h=fixture();let release,entered;const ready=new Promise(r=>entered=r);h.setHook(()=>{entered();return new Promise(r=>release=r)});const pending=h.reader.refresh();await ready;if(change==='close')h.reader.close();else if(change==='owner')h.changeOwner();else h.setBlocked(true);release(page);assert.equal(await pending,false);assert.deepEqual(h.reader.state.items,[]);h.reader.dispose();}
+});
+test('Pagination refuses capability changes, cursor cycles and duplicate events; an authoritative empty page clears prior rows',async()=>{
+ const h=fixture();h.setResult({...page,nextCursor:'one'});await h.reader.refresh();h.setResult({...page,items:[event],nextCursor:'one'});assert.equal(await h.reader.more(),false);assert.equal(h.reader.state.error,'changed');h.setResult({...page,nextCursor:'two'});await h.reader.refresh();h.setCaps(['clients.read','activity.read','clients.write']);assert.equal(await h.reader.more(),false);assert.deepEqual(h.reader.state.items,[]);
+ h.setResult({...page,nextCursor:'three'});await h.reader.refresh();h.setResult({...page,items:[],nextCursor:null});assert.equal(await h.reader.more(),true);assert.deepEqual(h.reader.state.items,[]);
+});
+test('History renderer uses human ES/EN labels, loading and empty states, with no raw IDs or policy values',async()=>{
+ const h=fixture();await h.reader.refresh();for(const lang of ['es','en']){const doc=sourceDocument(lang),el=(tag,text='')=>{const n=doc.createElement(tag);n.textContent=text;return n},button=(text,action,key,parent,disabled)=>{const b=el('button',text);b.disabled=disabled;b.addEventListener('click',action);parent.append(b);return b};renderStaffClientAssetHistory({parent:doc.body,reader:h.reader,button,el,lang,entity:'property',assetId});const text=sharedText(doc.body);assert.match(text,lang==='es'?/Historial de cambios.*Actualización/s:/Change history.*Updated/s);assert.doesNotMatch(text,/PRIVATE|41111111|31111111|property.updated|policyNumber/);assert.ok(doc.body.querySelectorAll('[data-client-asset-history]').length);}
+ h.reader.dispose();
+});

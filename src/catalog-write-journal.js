@@ -1,0 +1,18 @@
+import{createTaskWriteJournal}from'./task-write-journal.js';
+import{closedAssetObject as closed}from'./staff-client-asset-sdk.js';
+import{createTaskWriteLease}from'./task-write-lease.js';
+export function createCatalogWriteJournal(options,{reference:carrierWriteReference,prefix,code}){
+const keys=['v','key','kind','targetId','version','digest','role','createdAt'],inputKeys=['key','kind','targetId','version','digest'],error=()=>Object.assign(Error('Pending Carrier command could not be verified.'),{code:code});
+function valid(v){try{return closed(v,keys)&&v.v===1&&['agency_admin','adjuster','assistant','accounting'].includes(v.role)&&typeof v.digest==='string'&&/^[a-f0-9]{64}$/.test(v.digest)&&Number.isSafeInteger(v.createdAt)&&v.createdAt>0&&v.createdAt<=Date.now()+300000&&Boolean(carrierWriteReference({kind:v.kind,targetId:v.targetId,version:v.version,key:v.key}));}catch{return false;}}
+function create(options){const base=createTaskWriteJournal(options),auth=options.getContext(),agency=auth?.selectedAgency,identity={agencyId:agency?.agencyId,membershipId:agency?.membershipId,role:agency?.role},initial=base.scope();
+ function scope(){try{const s=base.scope();if(s.error||initial.error||s.storage!==initial.storage||options.getContext()!==auth||auth.selectedAgency!==agency||Object.entries(identity).some(([k,v])=>agency[k]!==v)||s.role!==identity.role)throw error();return{...s,storageKey:s.storageKey.replace('ocs.task-write.v1:',prefix)};}catch{return{error:code};}}
+ function read(){try{const s=scope();if(s.error)throw error();const raw=s.storage.getItem(s.storageKey);let marker=null;if(raw!==null){if(typeof raw!=='string'||raw.length>1024)throw error();marker=JSON.parse(raw);if(!valid(marker)||marker.role!==s.role)throw error();marker=Object.freeze(marker);}if(!s.current())throw error();return{...s,marker};}catch{return{marker:null,error:code};}}
+ const matches=m=>{const s=read();return!s.error&&valid(m)&&Boolean(s.marker)&&keys.every(k=>s.marker[k]===m[k]);};
+ return Object.freeze({scope,read,matches,retain(input){if(!closed(input,inputKeys))throw error();const s=read();if(s.error)throw error();if(s.marker){if(inputKeys.every(k=>s.marker[k]===input[k]))return s.marker;throw error();}const marker=Object.freeze({v:1,...input,role:s.role,createdAt:Date.now()});if(!valid(marker)||marker.role!==s.role)throw error();try{if(!s.current())throw error();s.storage.setItem(s.storageKey,JSON.stringify(marker));if(!s.current()||!matches(marker))throw error();return marker;}catch{throw error();}},retire(marker){const s=read();if(s.error||!matches(marker))throw error();if(!s.current())throw error();s.storage.removeItem(s.storageKey);if(!s.current()||s.storage.getItem(s.storageKey)!==null||!s.current())throw error();}});
+}
+
+return create(options);
+}
+export function createCatalogWriteBarrier(journal){const lease=createTaskWriteLease(journal),available=marker=>{const s=journal.read();return !s.error&&(marker?journal.matches(marker):!s.marker)&&!lease.otherBlocked()};return Object.freeze({acquire(current,marker=null){if(!available(marker))return false;const scope=journal.scope();return !scope.error&&lease.acquire(()=>scope.current()&&current())},canWrite:()=>available(null),otherActive:()=>lease.otherBlocked(),owned:()=>lease.owned(),release:()=>lease.release()});}
+
+export async function catalogCommandDigest(command,{prepare,domain,current=()=>true}){if(!current())throw Error('Catalog context changed.');const value=prepare(command),bytes=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({domain,...value})));if(!current())throw Error('Catalog context changed.');return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');}

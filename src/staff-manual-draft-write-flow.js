@@ -1,0 +1,46 @@
+import{verifyStaffPolicyApplyCarrier}from'./staff-policy-apply-carriers.js';
+import{assertStaffDocumentReadCapability}from'./read-access-denied.js';
+import{readActiveManualDraftClient}from'./staff-manual-draft-client.js';
+import{createClientAssetJournal,clientAssetDigest}from'./staff-client-asset-journal.js';
+import{clientAssetId}from'./staff-client-asset-sdk.js';
+const kinds=['update','submit','review','apply'],fail=status=>Object.assign(Error('Current Draft command access could not be verified.'),{status});
+export function createStaffManualDraftWriteFlow({client,clientId,documentId,getContext,current:owner=()=>true,journal:provided,storage,blocked=()=>false,onChange=()=>{},onDenied=async()=>{},onCommitted=async()=>true,nonce=()=>globalThis.crypto.randomUUID(),digest=clientAssetDigest}={}){
+ const auth=getContext(),{agencyId,membershipId,role}=auth?.selectedAgency??{};let alive=true,busy=false,attempt=null,committed=null,message='',storageFailed=false;
+ const current=()=>alive&&owner()&&getContext()===auth&&auth?.mode==='workspace-unavailable'&&auth.selectedAgency?.agencyId===agencyId&&auth.selectedAgency?.membershipId===membershipId&&auth.selectedAgency?.role===role;
+ const journal=provided??createClientAssetJournal({agencyId,membershipId,clientId,role,current,storage}),own=m=>m?.entity==='policy_draft_write'&&m.documentId===documentId&&kinds.includes(m.kind),emit=()=>{if(current())onChange()};
+ async function authority(kind,proof=current,payload=null){
+  if(!proof()||blocked())return false;const caps=await client.readCapabilitiesSnapshot();if(!proof()||blocked())return false;if(caps.role!==role)throw fail(401);
+  if(!caps.capabilities.includes('clients.read'))throw Object.assign(fail(403),{clientParentDenied:true});
+  assertStaffDocumentReadCapability(caps);const required=[kind==='update'||kind==='submit'?'documents.extract':'documents.review_extraction',...(kind==='apply'?['clients.write']:[]),...(kind==='apply'&&(payload?.targets?.createClaim||payload?.targets?.claimId)?['claims.write']:[])];
+  if(!required.every(k=>caps.capabilities.includes(k)))throw fail(403);if(role!=='agency_admin'&&caps.accessPolicy?.mortgageVisibility!=='visible')throw fail(404);return true;
+ }
+ async function preflight(kind,draft,payload,proof,replay=false){
+  if(!await authority(kind,proof,payload)||!proof())return false;
+  if(!await readActiveManualDraftClient(client,clientId,proof)||!proof())return false;
+  const source=await client.readPolicyDocument(clientId,documentId,proof);if(!proof())return false;
+  if(source.id!==documentId||source.clientId!==clientId||source.documentType!=='policy_source')throw fail(404);
+  if(source.status!=='available_internal'||source.scanStatus!=='clean'||source.classification!=='internal'||source.visibility!=='internal')throw fail(409);
+  const row=await client.readPolicyExtractionDraft(clientId,documentId,draft.id);if(!proof())return false;
+  if(row.id!==draft.id||row.clientId!==clientId||row.documentId!==documentId)throw fail(404);
+  if(!replay&&(row.version!==draft.version||row.status!==({update:'draft',submit:'draft',review:'pending_review',apply:'approved'})[kind]))throw fail(412);
+  if(kind==='apply'&&!replay){const targets=await client.readPolicyExtractionApplyTargets(clientId,documentId,draft.id);if(!proof())return false;const body=payload.targets;if(targets.client.version!==body.clientVersion)throw fail(412);for(const[group,list]of[['property','properties'],['policy','policies'],['mortgage','mortgages'],['claim','claims']]){if(!body[group+'Id'])continue;const record=targets[list].find(r=>r.id===body[group+'Id']);if(!record||record.version!==body[group+'Version'])throw fail(412)}if(body.createClaim&&(targets.workflow?.id!==body.workflowId||targets.workflow?.version!==body.workflowVersion))throw fail(412);if(Object.hasOwn(body,'carrierId')&&!await verifyStaffPolicyApplyCarrier(client,clientId,draft,body,proof))return false}return true;
+ }
+ const hash=(kind,draft,body)=>digest('policy_draft_write',kind,clientId,draft.id,draft.version,{documentId,body});
+ const write=(kind,draft,body,key,options)=>kind==='update'?client.updatePolicyExtractionDraft(clientId,documentId,draft.id,draft.version,body.candidates,key,options):kind==='submit'?client.submitPolicyExtractionDraft(clientId,documentId,draft,key,options):kind==='review'?client.reviewPolicyExtractionDraft(clientId,documentId,draft,body,key,options):client.applyPolicyExtractionDraft(clientId,documentId,draft,body.targets,key,options);
+ async function run(fn){if(!current()||blocked()||busy)return false;busy=true;message='';emit();try{return await fn()}catch(error){if(current()){if([401,403,404].includes(error.status)){attempt=null;message=error.status===401?'session':'denied';await onDenied(error,error.clientParentDenied===true||error.status===401)}else{if(attempt&&!attempt.proof())attempt=null;if(error.message==='storage'){storageFailed=true;message='storage'}else message=error instanceof TypeError&&!journal.read().marker?'invalid':error.message==='digest'?'draftMismatch':[409,412,422].includes(error.status)?'changed':'uncertain'}}return false}finally{if(current()){busy=false;emit()}}}
+ async function resolve(marker,result){if(!current()||!journal.matches(marker))return false;if(!['committed','cancelled'].includes(result.state)){message=result.state==='legacy'?'legacy':'unknown';return false}committed=result.state==='committed'?Object.freeze({entity:'policy_draft_write',kind:marker.kind,documentId,recordId:result.recordId,record:null}):null;attempt=null;try{journal.retire(marker);storageFailed=false}catch{storageFailed=true;message=committed?'savedStorage':'storage';return false}message=committed?'draftCommandSaved':'fenced';if(committed){try{const ok=await onCommitted(committed);if(current())message=ok?'draftCommandSaved':'savedRefresh'}catch{if(current())message='savedRefresh'}}return true}
+ const api={current,isBusy:()=>busy&&current(),clearProjection(){if(busy)return false;committed=null;message='';return true},redact(){attempt=null;if(current()){message='denied';emit()}},get state(){if(!current())return{busy:false,marker:null,storageError:false,message:'',committed:null,canRetry:false};const p=journal.read();return{busy,marker:p.marker,foreign:Boolean(p.marker&&!own(p.marker)),storageError:Boolean(p.error||storageFailed),message,committed,canRetry:Boolean(attempt&&attempt.proof()&&own(p.marker)&&journal.matches(attempt.marker))}},
+ async execute(kind,draft,body,{current:requestCurrent=()=>true}={}){
+  const p=journal.read();if(!current()||blocked()||busy||p.error||storageFailed||p.marker||!kinds.includes(kind)||!clientAssetId(documentId)||!clientAssetId(draft?.id)||draft.clientId!==clientId||draft.documentId!==documentId)return false;
+  const values=structuredClone(body),original=structuredClone(draft),proof=()=>current()&&!blocked()&&requestCurrent();
+  return run(async()=>{committed=null;if(!await preflight(kind,original,values,proof)||!proof())return false;let retained=null;const keyForAttempt=nonce();await write(kind,original,values,keyForAttempt,{current:proof,prepare:async payload=>{const captured=structuredClone(payload),fingerprint=await hash(kind,original,captured);if(!proof())return false;retained=journal.retain({entity:'policy_draft_write',kind,targetId:original.id,expectedVersion:original.version,documentId,key:keyForAttempt,digest:fingerprint});attempt={marker:retained,draft:original,body:captured,proof};return proof()&&journal.matches(retained)}});if(!proof()||!retained||!journal.matches(retained))return false;return resolve(retained,{state:'committed',recordId:original.id})});
+ },
+ async recover(mode='read'){
+  const p=journal.read();if(!current()||blocked()||busy||p.error||!own(p.marker)||!['read','fence','retry'].includes(mode))return false;const marker=p.marker;
+  return run(async()=>{const proof=()=>current()&&!blocked()&&journal.matches(marker);if(!await authority(marker.kind,proof)||!proof())return false;const result=await client.manualDraftWrites().intent(clientId,documentId,marker.targetId,marker.kind,marker.expectedVersion,marker.key,mode==='fence'?'fence':'read',proof);if(!proof())return false;
+   if(mode==='retry'&&['unknown','legacy'].includes(result.state)&&attempt&&journal.matches(attempt.marker)&&attempt.proof()){const saved=attempt,requestProof=()=>proof()&&attempt===saved&&saved.proof();if(!await preflight(marker.kind,saved.draft,saved.body,requestProof,result.state==='legacy')||!requestProof())return false;await write(marker.kind,saved.draft,saved.body,marker.key,{current:requestProof,prepare:async payload=>{const fingerprint=await hash(marker.kind,saved.draft,payload);if(!requestProof())return false;if(fingerprint!==marker.digest)throw Error('digest');return journal.matches(marker)}});if(!requestProof())return false;return resolve(marker,{state:'committed',recordId:marker.targetId})}return resolve(marker,result);
+  });
+ },
+ async refreshCommitted(){if(!current()||blocked()||busy||!committed)return false;return run(async()=>{if(!await authority(committed.kind))return false;const ok=await onCommitted(committed);if(current())message=ok?'draftCommandSaved':'savedRefresh';return Boolean(ok)})},dispose(){alive=false;attempt=committed=null}
+ };return Object.freeze(api);
+}

@@ -1,0 +1,39 @@
+body.ocs-public-portal{background:var(--canvas);color:var(--ink);font-size:16px;line-height:1.5}
+.ocs-portal-root{max-width:52rem;margin:0 auto;padding:1.5rem;min-height:100dvh}
+.ocs-portal-root .ocs-portal-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:2rem}
+.ocs-portal-root .ocs-portal-wordmark{font-size:1.25rem;font-weight:700;letter-spacing:.04em}
+.ocs-portal-root .ocs-portal-panel{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);padding:2rem}
+.ocs-portal-root h1{font-size:1.75rem;line-height:1.2;margin:0 0 1.5rem}
+.ocs-portal-root h2{font-size:1.25rem;margin:1.5rem 0 1rem}
+.ocs-portal-root h3{font-size:1.125rem;margin:0 0 1rem;overflow-wrap:anywhere}
+.ocs-portal-root h4{font-size:1rem;margin:1rem 0 .5rem}
+.ocs-portal-root label{display:flex;flex-direction:column;gap:.5rem;margin-bottom:1rem;font-weight:600}
+.ocs-portal-root form{max-width:30rem}
+.ocs-portal-root input,.ocs-portal-root select,.ocs-portal-root button{font:inherit;min-height:2.75rem;border-radius:.5rem;max-width:100%}
+.ocs-portal-root input,.ocs-portal-root select{width:100%;padding:.5rem .75rem;border:1px solid var(--muted);background:var(--white);color:var(--ink)}
+.ocs-portal-root button{padding:.5rem 1rem;border:1px solid var(--navy);background:var(--ocs-portal-brand,var(--navy));color:var(--ocs-portal-on-brand,var(--white));font-weight:600;cursor:pointer;white-space:normal;overflow-wrap:anywhere;margin:.5rem .5rem .5rem 0}
+.ocs-portal-root button.ocs-portal-secondary{background:var(--white);color:var(--ink);border-color:var(--line)}
+.ocs-portal-root :focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.ocs-portal-root button:disabled{cursor:wait;opacity:.65}
+.ocs-portal-root .ocs-portal-error{color:var(--red);background:var(--redbg);padding:1rem;border-radius:.5rem}
+.ocs-portal-root .ocs-portal-claim{border-top:1px solid var(--line);padding:1.5rem 0}
+.ocs-portal-root .ocs-portal-claim p{margin:.5rem 0;overflow-wrap:anywhere}
+.ocs-portal-root .ocs-portal-claim ul{list-style:none;padding:0;margin:0}
+.ocs-portal-root .ocs-portal-header label{font-weight:400;margin:0}
+.ocs-portal-root .ocs-portal-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.5rem}
+@media(max-width:480px){.ocs-portal-root{padding:1rem}.ocs-portal-root .ocs-portal-panel{padding:1rem}.ocs-portal-root h1{font-size:1.5rem}}
+
+.ocs-portal-root textarea{font:inherit;width:100%;padding:.5rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:var(--white);color:var(--ink);resize:vertical}
+.ocs-portal-root fieldset{border:0;margin:0;padding:0;min-width:0}
+.ocs-portal-root .ocs-portal-message p,.ocs-portal-root .ocs-portal-record p{white-space:pre-wrap;overflow-wrap:anywhere}
+.ocs-portal-root .ocs-portal-record{border-bottom:1px solid var(--line);padding:1rem 0}
+.ocs-portal-root [data-portal-claim-workspace]{border:1px solid var(--line);border-radius:.5rem;padding:1rem;margin-top:1rem}
+.ocs-portal-root [data-portal-claim-workspace] form{margin-top:1rem}
+
+.ocs-portal-root .ocs-portal-welcome-cta{display:inline-flex;align-items:center;min-height:2.75rem;padding:.5rem 1rem;border:1px solid var(--line);border-radius:.5rem;color:var(--ink);text-decoration:none;font-weight:600}
+
+.ocs-portal-root .ocs-portal-brand-identity{display:flex;flex-direction:column;gap:.25rem;min-width:0;overflow-wrap:anywhere}
+.ocs-portal-root .ocs-portal-agency-name{font-size:1rem;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+
+.ocs-portal-root .ocs-portal-brand-row{display:flex;align-items:center;gap:.75rem;min-width:0}
+.ocs-portal-root .ocs-portal-agency-logo{height:2rem;width:auto;max-width:8rem;object-fit:contain}

@@ -1,0 +1,29 @@
+const copy={
+ tableCaption:['Claims autorizados de esta página','Authorized claims on this page'],tableActions:['Acciones','Actions'],tableOpen:['Abrir resumen','Open summary'],tableScroll:['Tabla de claims; desplaza horizontalmente para ver todas las columnas','Claims table; scroll horizontally to see all columns'],
+ tableSearch:['Buscar por cliente o ID del claim','Search by client or claim ID'],tableSort:['Ordenar claims','Sort claims'],tableStatusOpen:['Abierto','Open'],tableClientAsc:['Nombre del cliente: A–Z','Client name: A–Z'],tablePrevious:['Anterior','Previous'],tableNext:['Siguiente','Next'],
+ tableLoading:['Cargando claims autorizados…','Loading authorized claims…'],tableReadError:['No se pudo leer la cartera. Reintenta la lectura.','The portfolio could not be read. Retry the read.'],tableUnavailable:['La cartera no está autorizada o cambió. Actualiza la lectura.','The portfolio is unauthorized or has changed. Refresh the read.'],tableColumnsError:['La selección de columnas no es válida. Revisa la vista.','The column selection is invalid. Review the view.'],tableEmpty:['No hay claims disponibles para este rol y agencia.','No claims are available for this role and agency.'],tableFilteredEmpty:['No hay claims que coincidan con estos filtros.','No claims match these filters.'],
+ title:['Vistas personales','Personal views'],note:['Sólo tú puedes ver estas vistas. No cambian tus permisos.','Only you can see these views. They do not change your permissions.'],
+ refresh:['Actualizar vistas','Refresh views'],choose:['Elegir vista','Choose view'],new:['Nueva vista','New view'],name:['Nombre de la vista','View name'],columns:['Columnas visibles','Visible columns'],showColumns:['Ver estas columnas','Show these columns'],
+ create:['Guardar nueva vista','Save new view'],save:['Guardar nombre y columnas','Save name and columns'],replace:['Actualizar con filtros actuales','Update with current filters'],apply:['Aplicar vista','Apply view'],remove:['Borrar vista','Delete view'],confirm:['Confirmar borrado','Confirm deletion'],back:['Conservar vista','Keep view'],
+ current:['Las nuevas vistas usan los filtros actuales de la cartera.','New views use the current portfolio filters.'],filteredClient:['Hay un filtro de cliente guardado.','A saved client filter is active.'],clearClient:['Quitar filtro de cliente','Clear client filter'],
+ loading:['Cargando vistas personales…','Loading personal views…'],empty:['Aún no hay vistas personales guardadas.','There are no saved personal views yet.'],saving:['Guardando vista personal…','Saving personal view…'],
+ pending:['Hay una creación pendiente en esta pestaña. Consúltala antes de crear otra vista.','This tab has a pending creation. Check it before creating another view.'],read:['Consultar alta pendiente','Check pending creation'],fence:['Cancelar intento pendiente','Cancel pending attempt'],retry:['Reintentar la misma alta','Retry the same creation'],
+ unknown:['El alta sigue sin confirmar. Consulta de nuevo o cancela el intento; no crees otra vista.','Creation is still unconfirmed. Check again or cancel the attempt; do not create another view.'],
+ created:['La vista se confirmó. No repitas la creación.','The view was confirmed. Do not repeat creation.'],cancelled:['El intento terminó. Puedes iniciar una nueva vista.','The attempt is finished. You can start a new view.'],
+ saved:['Vista personal guardada.','Personal view saved.'],deleted:['La vista ya no está disponible.','The view is no longer available.'],applied:['Vista aplicada a la cartera actual.','View applied to the current portfolio.'],
+ invalid:['Revisa el nombre y selecciona al menos una columna.','Check the name and select at least one column.'],changed:['La vista cambió. Relee sus datos antes de editar.','The view changed. Reread it before editing.'],
+ loadError:['No se pudieron leer las vistas. Reintenta la lectura.','Views could not be read. Retry the read.'],unconfirmed:['No se pudo confirmar el resultado. Relee el estado antes de repetir la acción.','The result could not be confirmed. Reread the state before repeating the action.'],
+ denied:['No se pudo autorizar la cartera. Verifica la sesión y vuelve a intentar.','The portfolio could not be authorized. Check the session and try again.'],
+ storage:['No se pudo verificar el intento guardado. Crear otra vista permanece bloqueado.','The stored attempt could not be verified. Creating another view remains blocked.'],
+ missing:['La vista no está disponible. Actualiza la lista.','The view is unavailable. Refresh the list.'],
+ retryMutation:['Reintentar la misma edición o borrado','Retry the same edit or deletion'],reread:['Releer vista antes de editar','Reread view before editing'],
+ claimNumber:['Número de claim','Claim number'],clientName:['Cliente','Client'],lossType:['Tipo de pérdida','Loss type'],lossDate:['Fecha de pérdida','Loss date'],region:['Región','Region'],stage:['Etapa','Stage'],status:['Estado','Status'],
+};
+export const personalViewText=(key,language=globalThis.document?.documentElement?.lang)=>copy[key]?.[language==='en'?1:0]??'';
+export function translatePersonalViewText(value,language){const entry=Object.entries(copy).find(([key,pair])=>key!=='tableStatusOpen'&&pair.includes(value));return entry?.[1][language==='en'?1:0]??null;}
+// "Open" has different grammatical/contextual forms elsewhere. This option
+// opts out of generic translation and is refreshed only in the Claim filter.
+export function refreshStaffPortfolioFilterLabels(root,language){
+ const options=[...(root?.getAttribute?.('data-staff-portfolio-status-option')==='open'?[root]:[]),...(root?.querySelectorAll?.('[data-staff-portfolio-status-option]')??[])];
+ for(const option of options)if(option.getAttribute('data-staff-portfolio-status-option')==='open'){const label=personalViewText('tableStatusOpen',language);if(option.textContent!==label)option.textContent=label;}
+}

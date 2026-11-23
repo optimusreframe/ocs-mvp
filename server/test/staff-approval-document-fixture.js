@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import {setup,admin} from './staff-automation-preview-http-fixture.js';export {admin};
+export async function documentFixture(t,{assistant=false}={}){
+ const h=await setup(t),required=['approvals.read','approvals.write','approvals.decide','claims.read','documents.read','documents.write','documents.templates.manage','clients.read'];if(assistant){await admin.query('UPDATE agency_role_capabilities SET capabilities=$3,version=version+1 WHERE agency_id=$1 AND role=$2',[h.agency,'assistant',required]);await admin.query("UPDATE agency_access_policies SET claim_scope='agency_wide',client_scope='agency_wide',version=version+1 WHERE agency_id=$1 AND role='assistant'",[h.agency]);}
+ const raw=async(method,path,body,version,key=randomUUID())=>fetch(new URL(path,h.origin),{method,headers:{'content-type':'application/json','idempotency-key':key,...(version!==undefined&&version!==null?{'if-match':'"'+version+'"'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+ const json=async(method,path,body,version,status=200)=>{const r=await raw(method,path,body,version);assert.equal(r.status,status,await r.clone().text());return r.json();};
+ h.setActor(h.actor);const original=await json('GET','/v1/agency/ai-policy');const {provider,model,monthlyBudget,alert75,alert90,knowledge}=original;await json('PATCH','/v1/agency/ai-policy',{provider,model,monthlyBudget,alert75,alert90,knowledge,capabilities:{...original.capabilities,documentGeneration:true}},original.version);
+ const template=await json('POST','/v1/agency/document-template-drafts',{name:'T2275 PRIVATE <b>literal template</b>',documentType:'letter',content:'Synthetic claim {{claim.number}}',fieldMappings:[]},null,201);
+ const requestActor=assistant?h.actors['assistant-a']:h.actor,creator=h.actors['assistant-a'];
+ if(!assistant){await admin.query("UPDATE agency_role_capabilities SET capabilities=$2,version=version+1 WHERE agency_id=$1 AND role='assistant'",[h.agency,required]);await admin.query("UPDATE agency_access_policies SET claim_scope='agency_wide',version=version+1 WHERE agency_id=$1 AND role='assistant'",[h.agency]);}
+ h.setActor(creator);let row=await json('POST','/v1/approvals',{actionType:'ai_proposal',title:'T2275 PRIVATE approved document',summary:'Synthetic reviewed generation, no external service.',claimId:h.claimId,preview:{actionScope:'documentGeneration',documentTemplateDraftId:template.id,documentTemplateVersion:template.version,details:'T2275 PRIVATE details'}},null,201);row=await json('POST','/v1/approvals/'+row.id+'/submit',{},row.version);
+ h.setActor(h.actor);row=await json('POST','/v1/approvals/'+row.id+'/decision',{decision:'approve',decisionNote:'Independent synthetic review.'},row.version);
+ h.setActor(requestActor);const route='/v1/claims/'+h.claimId+'/document-template-artifacts/'+template.id;
+ return{...h,requestActor,row,template,route,raw,json};
+}

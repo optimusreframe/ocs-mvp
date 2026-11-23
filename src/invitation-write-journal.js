@@ -1,0 +1,24 @@
+import {closedAssetObject as closed,clientAssetId as uuid} from './staff-client-asset-sdk.js';
+import {normalizeAgencyInvitationDraftContent} from '../packages/ocs-domain/src/agency-invitation-drafts.js';
+import {createTeamWriteLease} from './team-write-lease.js';
+import {invitationDraftWriteIdentity} from '../packages/ocs-domain/src/invitation-draft-write-identity.js';
+const keys=['v','key','kind','draftId','version','digest','role','createdAt'],inputKeys=['key','kind','draftId','version','digest'];
+const failure=()=>Object.assign(Error('The pending invitation draft operation could not be verified.'),{code:'INVITATION_WRITE_STORAGE_UNAVAILABLE',status:409});
+function valid(m,now){if(!closed(m,keys)||m.v!==1||!uuid(m.key)||m.role!=='agency_admin'||typeof m.digest!=='string'||!/^[a-f0-9]{64}$/.test(m.digest)||!Number.isSafeInteger(m.createdAt)||m.createdAt<=0||m.createdAt>now()+300000)return false;try{const ref=invitationDraftWriteIdentity(m.kind,{draftId:m.draftId,version:m.version});return Object.entries(ref).every(([k,v])=>m[k]===v)}catch{return false}}
+export function createInvitationWriteJournal({getContext,getStorage=()=>globalThis.sessionStorage,current=()=>true,now=Date.now}={}){
+ if([getContext,getStorage,current,now].some(fn=>typeof fn!=='function'))throw TypeError('A invitation draft context is required.');
+ function scope(){try{const auth=getContext(),a=auth?.selectedAgency,storage=getStorage();if(!current()||auth?.mode!=='workspace-unavailable'||!uuid(a?.agencyId)||!uuid(a?.membershipId)||a.role!=='agency_admin'||!storage||!['getItem','setItem','removeItem'].every(k=>typeof storage[k]==='function'))throw failure();const identity={agencyId:a.agencyId,membershipId:a.membershipId,role:a.role},storageKey='ocs.invitation-write.v1:'+a.agencyId.toLowerCase()+':'+a.membershipId.toLowerCase(),active=()=>current()&&getContext()===auth&&auth.mode==='workspace-unavailable'&&auth.selectedAgency===a&&Object.entries(identity).every(([k,v])=>a[k]===v)&&getStorage()===storage;if(!active())throw failure();return{error:null,storage,storageKey,current:active}}catch{return{error:'INVITATION_WRITE_STORAGE_UNAVAILABLE'}}}
+ function read(){try{const s=scope();if(s.error)throw failure();const raw=s.storage.getItem(s.storageKey);let marker=null;if(raw!==null){if(typeof raw!=='string'||raw.length>1024)throw failure();marker=JSON.parse(raw);if(!valid(marker,now))throw failure();marker=Object.freeze(marker)}if(!s.current())throw failure();return{...s,marker}}catch{return{marker:null,error:'INVITATION_WRITE_STORAGE_UNAVAILABLE'}}}
+ function matches(marker){const s=read();return!s.error&&Boolean(s.marker)&&valid(marker,now)&&keys.every(k=>s.marker[k]===marker[k])}
+ function retain(input){if(!closed(input,inputKeys))throw failure();const s=read();if(s.error)throw failure();const marker={v:1,...input,draftId:typeof input.draftId==='string'?input.draftId.toLowerCase():null,role:'agency_admin',createdAt:now()};if(!valid(marker,now))throw failure();if(s.marker){if(inputKeys.every(k=>s.marker[k]===marker[k]))return s.marker;throw failure()}try{if(!s.current())throw failure();s.storage.setItem(s.storageKey,JSON.stringify(marker));if(!s.current()||!matches(marker))throw failure();return Object.freeze(marker)}catch{throw failure()}}
+ function retire(marker){const s=read();if(s.error||!matches(marker))throw failure();try{if(!s.current())throw failure();s.storage.removeItem(s.storageKey);if(!s.current()||s.storage.getItem(s.storageKey)!==null||!s.current())throw failure()}catch{throw failure()}}
+ return Object.freeze({scope,read,matches,retain,retire,pending:()=>{const s=read();return Boolean(s.error||s.marker)}});
+}
+export const createInvitationWriteLease=createTeamWriteLease;
+export async function invitationWriteDigest(command,current=()=>true){
+ if(!closed(command,['kind','memberId','recordId','version','historyVersion','fields'])||!['invitation.create','invitation.update','invitation.cancel'].includes(command.kind)||command.memberId!==null||command.historyVersion!==null)throw TypeError('A fixed invitation draft operation is required.');
+ const kind=command.kind.split('.')[1],ref=invitationDraftWriteIdentity(kind,{draftId:command.recordId,version:command.version});let fields;
+ if(kind==='cancel'){if(!closed(command.fields,[]))throw TypeError('Cancellation has no editable fields.');fields={}}
+ else{if(!closed(command.fields,['email','role','expiresAt']))throw TypeError('Invalid invitation draft fields.');const normalized=normalizeAgencyInvitationDraftContent(command.fields);fields=Object.fromEntries(Object.keys(normalized).sort().map(k=>[k,normalized[k]]))}
+ const check=()=>{if(!current())throw failure()};check();const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({domain:'ocs.invitation-write.v1',...ref,fields})));check();return[...new Uint8Array(bytes)].map(v=>v.toString(16).padStart(2,'0')).join('');
+}

@@ -1,0 +1,72 @@
+import {closedAssetObject,clientAssetId} from './staff-client-asset-sdk.js';
+const failure=code=>Object.assign(Error('The family review request could not be verified.'),{code:'FAMILY_REVIEW_'+code});
+const invalid=()=>{throw failure('RESPONSE_INVALID');},bad=()=>{throw failure('INPUT_INVALID');};
+const id=(v,fail=invalid)=>clientAssetId(v)?v.toLowerCase():fail();
+const exact=(v,keys,fail=invalid)=>{if(!closedAssetObject(v,keys)||Reflect.ownKeys(v).some(k=>!Object.getOwnPropertyDescriptor(v,k).enumerable))fail();};
+const hash=(v,fail=invalid)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)?v:fail();
+const int=(v,min=0,max=Number.MAX_SAFE_INTEGER)=>{if(!Number.isSafeInteger(v)||v<min||v>max)invalid();return v;};
+function time(v){if(typeof v!=='string'||v.length>40||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v.slice(0,10)+'T00:00:00Z').toISOString().slice(0,10)!==v.slice(0,10))invalid();return v;}
+const bool=v=>{if(typeof v!=='boolean')invalid();return v;};
+function array(v,max){if(!Array.isArray(v)||Object.getPrototypeOf(v)!==Array.prototype||v.length>max||Reflect.ownKeys(v).length!==v.length+1)invalid();for(let i=0;i<v.length;i++){const d=Object.getOwnPropertyDescriptor(v,String(i));if(!d||!Object.hasOwn(d,'value')||!d.enumerable)invalid();}return v;}
+const requirements=['retention_start_approval','metadata_lineage_disposition','durable_authorization_and_receipts','policy_unapproved','active_document_holds','foreign_references','document_not_archived','document_shared'];
+function reviewRequirements(v){array(v,8);if(new Set(v).size!==v.length||v.some(x=>!requirements.includes(x)))invalid();return Object.freeze([...v]);}
+const flags=['private','executionAllowed','effectAuthorization','retentionStartApproved'];
+function base(raw,agency,document){if(raw.private!==true||raw.executionAllowed!==false||raw.effectAuthorization!==false||raw.retentionStartApproved!==false||id(raw.agencyId)!==agency||id(raw.documentId)!==document)invalid();return {private:true,executionAllowed:false,effectAuthorization:false,retentionStartApproved:false,agencyId:agency,documentId:document};}
+const snapshotKeys=['documentVersion','visibilityRevision','status','visibility','archiveState','archiveTransitionObservedAt','knownObjectCount','observationCount','activeBlobHolds','activeMetadataHolds','foreignCurrentReferences','foreignVersionReferences','foreignExportReferences','policyApproved','policyDraftId','policyVersion','policyApprovalId','retentionDays','hasLegalBasis'];
+function snapshot(s){exact(s,snapshotKeys);int(s.documentVersion,1,2147483647);int(s.visibilityRevision,1,2147483647);int(s.knownObjectCount,0,10001);int(s.observationCount,0,10000);for(const k of ['activeBlobHolds','activeMetadataHolds','foreignCurrentReferences','foreignVersionReferences','foreignExportReferences'])int(s[k]);if(!['metadata_only','quarantined','available_internal','archived'].includes(s.status)||!['internal','customer'].includes(s.visibility)||!['active','transition_observed','archived_state_observed','unverified'].includes(s.archiveState))invalid();if(s.archiveTransitionObservedAt!==null)time(s.archiveTransitionObservedAt);bool(s.policyApproved);bool(s.hasLegalBasis);for(const k of ['policyDraftId','policyApprovalId'])if(s[k]!==null)id(s[k]);if(s.policyVersion!==null)int(s.policyVersion,1,2147483647);if(s.retentionDays!==null)int(s.retentionDays,1,36500);return Object.freeze({...s,policyDraftId:s.policyDraftId===null?null:id(s.policyDraftId),policyApprovalId:s.policyApprovalId===null?null:id(s.policyApprovalId)});}
+export function projectFamilyEvidence(raw,agency,document,evidenceId=null){
+ exact(raw,['kind','id','agencyId','documentId','recordedAt','proposalFingerprint','inventoryFingerprint','status','reason',...flags,'objectVersionsAreObservations','inventoryCurrent','reviewRequirements','snapshot']);
+ const common=base(raw,agency,document),e=id(raw.id);if(raw.kind!=='ocs-document-family-evidence-summary-v1'||evidenceId!==null&&e!==evidenceId||raw.objectVersionsAreObservations!==true||!['inspected','no_objects','blocked'].includes(raw.status)||(raw.status==='blocked'?!['identity_conflict','unsupported_locator','object_not_matched'].includes(raw.reason):raw.reason!==null))invalid();
+ return Object.freeze({kind:raw.kind,id:e,...common,recordedAt:time(raw.recordedAt),proposalFingerprint:hash(raw.proposalFingerprint),inventoryFingerprint:hash(raw.inventoryFingerprint),status:raw.status,reason:raw.reason,objectVersionsAreObservations:true,inventoryCurrent:bool(raw.inventoryCurrent),reviewRequirements:reviewRequirements(raw.reviewRequirements),snapshot:snapshot(raw.snapshot)});
+}
+export function projectFamilyReview(raw,agency,document,requestId=null){
+ exact(raw,['kind',...flags,'id','agencyId','documentId','evidenceId','proposalFingerprint','requesterActorId','requesterMembershipId','requestedAt','reviewRequirements','inventoryCurrent','requesterCurrent','state','decision']);
+ const common=base(raw,agency,document),r=id(raw.id),requesterActorId=id(raw.requesterActorId);if(raw.kind!=='ocs-document-family-review-v1'||requestId!==null&&r!==requestId||!['requested','accepted_for_planning','rejected'].includes(raw.state))invalid();
+ let decision=null;if(raw.state==='requested'){if(raw.decision!==null)invalid();}else{const d=raw.decision;exact(d,['id','reviewerActorId','reviewerMembershipId','result','decidedAt']);const reviewerActorId=id(d.reviewerActorId);if(reviewerActorId===requesterActorId||d.result!==raw.state)invalid();decision=Object.freeze({id:id(d.id),reviewerActorId,reviewerMembershipId:id(d.reviewerMembershipId),result:d.result,decidedAt:time(d.decidedAt)});}
+ return Object.freeze({kind:raw.kind,...common,id:r,evidenceId:id(raw.evidenceId),proposalFingerprint:hash(raw.proposalFingerprint),requesterActorId,requesterMembershipId:id(raw.requesterMembershipId),requestedAt:time(raw.requestedAt),reviewRequirements:reviewRequirements(raw.reviewRequirements),inventoryCurrent:bool(raw.inventoryCurrent),requesterCurrent:bool(raw.requesterCurrent),state:raw.state,decision});
+}
+function cursor(v,fail=invalid){return v===null?null:typeof v==='string'&&v.length>0&&v.length<=500&&!/[\u0000-\u001f\u007f]/.test(v)?v:fail();}
+export function familyReviewCommand(documentId,kind,raw){
+ const document=id(documentId,bad);if(kind==='request'){exact(raw,['requestId','evidenceId','proposalFingerprint'],bad);return Object.freeze({documentId:document,kind,requestId:id(raw.requestId,bad),evidenceId:id(raw.evidenceId,bad),proposalFingerprint:hash(raw.proposalFingerprint,bad)});}
+ if(kind!=='decide')bad();exact(raw,['requestId','decisionId','result','evidenceId','proposalFingerprint'],bad);if(!['accepted_for_planning','rejected'].includes(raw.result))bad();return Object.freeze({documentId:document,kind,requestId:id(raw.requestId,bad),decisionId:id(raw.decisionId,bad),result:raw.result,evidenceId:id(raw.evidenceId,bad),proposalFingerprint:hash(raw.proposalFingerprint,bad)});
+}
+export function verifyFamilyCommandOutcome(value,command,membershipId){
+ if(value.id!==command.requestId||value.documentId!==command.documentId||value.evidenceId!==command.evidenceId||value.proposalFingerprint!==command.proposalFingerprint)invalid();
+ if(command.kind==='request'){if(value.requesterMembershipId!==membershipId)invalid();}
+ else if(!value.decision||value.decision.id!==command.decisionId||value.decision.result!==command.result||value.decision.reviewerMembershipId!==membershipId)invalid();return value;
+}
+export function familyReviewIntentInput(raw){
+ exact(raw,['commandKind','commandId','requestId','evidenceId','proposalFingerprint','result'],bad);const input={commandKind:raw.commandKind,commandId:id(raw.commandId,bad),requestId:id(raw.requestId,bad),evidenceId:id(raw.evidenceId,bad),proposalFingerprint:hash(raw.proposalFingerprint,bad),result:raw.result};
+ if(!['request','decide'].includes(input.commandKind)||(input.commandKind==='request'?(input.commandId!==input.requestId||input.result!==null):!['accepted_for_planning','rejected'].includes(input.result)))bad();return Object.freeze(input);
+}
+export function projectFamilyIntent(raw,agency,membership,document,input){
+ exact(raw,['kind','agencyId','membershipId','documentId','commandKind','commandId','requestId','evidenceId','proposalFingerprint','result','state','factId','cancelledAt',...flags]);const common=base(raw,agency,document);let canonical;try{canonical=familyReviewIntentInput(Object.fromEntries(['commandKind','commandId','requestId','evidenceId','proposalFingerprint','result'].map(k=>[k,raw[k]])));}catch{invalid();}
+ if(raw.kind!=='ocs-document-family-review-intent-v1'||id(raw.membershipId)!==membership||Object.keys(input).some(k=>canonical[k]!==input[k])||!['unknown','committed','cancelled'].includes(raw.state))invalid();
+ if(raw.state==='committed'?(id(raw.factId)!==input.commandId||raw.cancelledAt!==null):raw.factId!==null)invalid();if(raw.state==='cancelled')time(raw.cancelledAt);else if(raw.cancelledAt!==null)invalid();
+ return Object.freeze({kind:raw.kind,...common,membershipId:membership,...canonical,state:raw.state,factId:raw.state==='committed'?input.commandId:null,cancelledAt:raw.cancelledAt});
+}
+export function createStaffDocumentFamilyReviewSdk({agencyId,membershipId,current,writable=()=>false,fetchImpl=globalThis.fetch}={}){
+ agencyId=id(agencyId,bad);membershipId=id(membershipId,bad);if(typeof current!=='function'||typeof writable!=='function'||typeof fetchImpl!=='function')throw TypeError('Current family review context and transport are required.');
+ function check(write=false,sent=false){let live=false,allowed=false;try{live=current()===true;allowed=!write||writable()===true;}catch{}if(!live||write&&!allowed&&sent)throw Object.assign(error('CONTEXT_CHANGED'),{status:409});if(!allowed)throw Object.assign(error('WRITE_UNAVAILABLE'),{status:409});}
+ function abort(signal){if(signal!==null&&!(signal instanceof AbortSignal))bad();if(signal?.aborted)throw error('UNCONFIRMED');}
+ const error=code=>failure(code);
+ async function request(path,{method='GET',body,signal=null,token=null,expected=method==='POST'?201:200}={}){
+  const write=method==='POST';check(write);abort(signal);let response;try{response=await fetchImpl(path,{method,credentials:'same-origin',cache:'no-store',redirect:'error',headers:{accept:'application/json','x-ocs-agency-id':agencyId,...(write?{'content-type':'application/json','idempotency-key':token}:{})},...(write?{body:JSON.stringify(body)}:{}),...(signal===null?{}:{signal})});}catch{check(write,true);abort(signal);throw error('UNCONFIRMED');}check(write,true);abort(signal);
+  if(response?.status!==expected){if(!Number.isInteger(response?.status)||response.status<400||response.status>599)invalid();throw Object.assign(error('REJECTED'),{status:response.status});}
+  let raw;try{raw=await response.json();}catch{check(write,true);abort(signal);invalid();}check(write,true);abort(signal);return raw;
+ }
+ const base=document=>'/v1/agency/documents/'+encodeURIComponent(document);
+ async function page(documentId,kind,{limit=25,cursor:after=null,signal=null}={}){
+  check();const document=id(documentId,bad),token=cursor(after,bad);if(!Number.isSafeInteger(limit)||limit<1||limit>50)bad();const query=new URLSearchParams({limit:String(limit)});if(token!==null)query.set('cursor',token);
+  const raw=await request(base(document)+(kind==='evidence'?'/retention-evidence?':'/retention-reviews?')+query,{signal});check();exact(raw,['items','nextCursor']);array(raw.items,limit);const next=cursor(raw.nextCursor);if(next!==null&&(raw.items.length!==limit||!raw.items.length||next===token))invalid();let last=null;const items=raw.items.map(v=>{const row=kind==='evidence'?projectFamilyEvidence(v,agencyId,document):projectFamilyReview(v,agencyId,document);if(last!==null&&row.id<=last)invalid();last=row.id;return row;});check();return Object.freeze({items:Object.freeze(items),nextCursor:next});
+ }
+ return Object.freeze({
+  async readCommand(documentId,raw,{signal=null}={}){check();const document=id(documentId,bad),input=familyReviewIntentInput(raw),query=new URLSearchParams(Object.fromEntries(Object.entries(input).filter(([k,v])=>v!==null)));const value=await request(base(document)+'/retention-review-command?'+query,{signal});check();const out=projectFamilyIntent(value,agencyId,membershipId,document,input);check();return out;},
+  async cancelCommand(documentId,raw,{signal=null}={}){check(true);const document=id(documentId,bad),input=familyReviewIntentInput(raw),value=await request(base(document)+'/retention-review-command/cancel',{method:'POST',body:input,token:input.commandId,signal,expected:200});check(true,true);const out=projectFamilyIntent(value,agencyId,membershipId,document,input);if(out.state==='unknown')invalid();check(true,true);return out;},
+  listEvidence:(document,options)=>page(document,'evidence',options),listReviews:(document,options)=>page(document,'review',options),
+  async readEvidence(documentId,evidenceId,{signal=null}={}){check();const document=id(documentId,bad),e=id(evidenceId,bad),raw=await request(base(document)+'/retention-evidence/'+e,{signal});check();const out=projectFamilyEvidence(raw,agencyId,document,e);check();return out;},
+  async readReview(documentId,requestId,{signal=null}={}){check();const document=id(documentId,bad),r=id(requestId,bad),raw=await request(base(document)+'/retention-reviews/'+r,{signal});check();const out=projectFamilyReview(raw,agencyId,document,r);check();return out;},
+  async requestReview(documentId,input,{signal=null}={}){check(true);const c=familyReviewCommand(documentId,'request',input),{requestId,evidenceId,proposalFingerprint}=c,raw=await request(base(c.documentId)+'/retention-reviews',{method:'POST',body:{requestId,evidenceId,proposalFingerprint},token:requestId,signal});check(true,true);const out=verifyFamilyCommandOutcome(projectFamilyReview(raw,agencyId,c.documentId,c.requestId),c,membershipId);check(true,true);return out;},
+  async decideReview(documentId,input,{signal=null}={}){check(true);const c=familyReviewCommand(documentId,'decide',input),raw=await request(base(c.documentId)+'/retention-reviews/'+c.requestId+'/decisions',{method:'POST',body:{decisionId:c.decisionId,result:c.result},token:c.decisionId,signal});check(true,true);const out=verifyFamilyCommandOutcome(projectFamilyReview(raw,agencyId,c.documentId,c.requestId),c,membershipId);check(true,true);return out;},
+ });
+}

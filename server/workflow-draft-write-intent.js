@@ -1,0 +1,3 @@
+import{createAgencyDraftWriteIntentEngine,agencyDraftWriteSchemas}from'./agency-draft-write-intent.js';
+const engine=createAgencyDraftWriteIntentEngine('workflow');
+export const workflowDraftWriteKind=engine.kindForOperation,readWorkflowDraftWriteIntent=engine.read,sealWorkflowDraftWriteIntent=engine.seal,createWorkflowDraftWriteIntentResolver=engine.createResolver,workflowDraftWriteSchemas=agencyDraftWriteSchemas;
