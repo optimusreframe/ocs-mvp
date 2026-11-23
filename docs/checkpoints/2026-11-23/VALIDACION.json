@@ -274,5 +274,6 @@
   "productionEvidence": false,
   "stagingDeployed": false,
   "fullVerifyLocalExecuted": false,
-  "publication": "pending user review of exclusions"
+  "publication": "approved by user and checkpoint 08733a7 published to main; Git tree verified",
+  "githubWorkflowsForCheckpoint": 0
 }

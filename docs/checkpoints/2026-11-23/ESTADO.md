@@ -1,6 +1,6 @@
 # Checkpoint de consolidación · 2026-11-23
 
-**Repositorio existente:** https://github.com/optimusreframe/ocs-mvp · público. No se crea `ocs-platform` ni se cambia visibilidad. El usuario pidió revisar exclusiones antes del push: publicación pendiente de esa revisión.
+**Repositorio existente:** https://github.com/optimusreframe/ocs-mvp · público. No se crea `ocs-platform` ni se cambia visibilidad. El usuario revisó la selección y autorizó la publicación con «Pushealo». Checkpoint `08733a7` publicado y verificado en `main`, con los 3.063 archivos seleccionados.
 
 ## Diferencia remoto/local observada
 
@@ -30,4 +30,4 @@ Hay plataforma full-stack local además de demo. No hay operación productiva ac
 
 ## Siguiente acción
 
-Consultar [VALIDACION.md](VALIDACION.md), revisar [inclusiones/exclusiones](../../../CHECKPOINT-INCLUSIONES-EXCLUSIONES.md) y aprobar la selección antes de commit/push del checkpoint reconciliado. Pages no se despliega. Después continuar el [roadmap](../../../plan-siguientes-pasos.md), empezando por reconciliar y validar T2373.
+El checkpoint ya está publicado. Consultar [VALIDACION.md](VALIDACION.md) y la [selección aprobada](../../../CHECKPOINT-INCLUSIONES-EXCLUSIONES.md). No se ejecutó un despliegue de Pages. Continuar el [roadmap](../../../plan-siguientes-pasos.md), empezando por reconciliar y validar T2373.

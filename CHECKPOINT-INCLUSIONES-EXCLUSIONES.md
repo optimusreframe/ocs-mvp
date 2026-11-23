@@ -1,8 +1,8 @@
-# Selección propuesta para GitHub · requiere revisión antes de subir
+# Selección aprobada y publicada · checkpoint 2026-11-23
 
-Destino confirmado: **https://github.com/optimusreframe/ocs-mvp**, repositorio existente público. No se crea otro ni se cambia visibilidad. Publicar en este destino hace públicos los archivos seleccionados. No hay commit/push remoto de este checkpoint todavía.
+Destino confirmado: **https://github.com/optimusreframe/ocs-mvp**, repositorio existente público. No se crea otro ni se cambia visibilidad. Publicar en este destino hace públicos los archivos seleccionados. El usuario aprobó esta selección con «Pushealo». El checkpoint `08733a7` fue subido a `main` y su árbol remoto se verificó contra los 3.063 archivos locales.
 
-## Se propone incluir
+## Incluido en GitHub
 
 | Ruta / categoría | Contenido y motivo |
 |---|---|
@@ -20,7 +20,7 @@ Destino confirmado: **https://github.com/optimusreframe/ocs-mvp**, repositorio e
 
 Las 478 migraciones tenant y 10 de control plane **sí se incluyen**: son necesarias para reconstruir/verificar el esquema; no son basura histórica. Se conservan pruebas y fixtures sintéticos necesarios aunque su nombre tenga una wave antigua.
 
-## Se propone excluir de Git, conservándolo local
+## Excluido de Git y conservado localmente
 
 | Ruta / categoría | Motivo / alternativa |
 |---|---|
@@ -36,10 +36,10 @@ Las 478 migraciones tenant y 10 de control plane **sí se incluyen**: son necesa
 
 No se excluyen módulos funcionales ni se redefine el roadmap. El candidato contiene 3.063 archivos (aproximadamente 35 MB). El manifiesto privado `tasks/checkpoints/2026-11-23/candidate-manifest.json` enumera cada ruta, modo, tamaño y SHA256. La instalación limpia reproduce dependencias sin copiar node_modules. Las cadenas explícitamente sintéticas de pruebas de seguridad no son credenciales reales; se revisan por patrón y contexto, no se sustituyen por secretos.
 
-## Antes del push
+## Publicación verificada
 
-1. Revisar y aprobar esta selección (o indicar cambios).
-2. Validar el árbol candidato desde instalación limpia y revisar el resultado de los checks.
-3. Reconciliar los dos commits sólo remotos y dieciséis sólo locales sin fuerza ni pérdida de trabajo.
-4. Crear el commit de checkpoint y verificar que el árbol remoto coincide con el manifiesto aprobado.
-5. No desplegar Pages, conectar proveedores ni consumir infraestructura externa por este checkpoint.
+1. Selección aprobada explícitamente por el usuario.
+2. Árbol candidato validado desde instalación limpia; resultados y límites en el checkpoint.
+3. Historiales remoto y local conservados mediante dos padres del commit, sin force push.
+4. Checkpoint publicado en `main`; árbol GitHub idéntico al manifiesto local aprobado.
+5. No se lanzó ningún workflow para este commit; Pages sigue manual, sin despliegue nuevo ni proveedores conectados.

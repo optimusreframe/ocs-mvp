@@ -69,4 +69,4 @@ npm run verify:local-release
 4. Usa las referencias y el proceso de diseño de [DISENO-Y-SKILLS.md](docs/architecture/DISENO-Y-SKILLS.md).
 5. Conserva contratos, permisos y datos al reducir gradualmente los archivos grandes; no reescribas todo ni reduzcas el alcance a la demo.
 
-No subir `node_modules`, secretos, `.env` reales, bases, backups, documentos/celdas de clientes, logs ni archivos de release generados. Las dependencias se reproducen con `npm ci`; la lista propuesta está en [CHECKPOINT-INCLUSIONES-EXCLUSIONES.md](CHECKPOINT-INCLUSIONES-EXCLUSIONES.md). Los docs revisados pueden vivir en Git, pero **ningún Markdown de desarrollo entra en `public/`, `dist/` ni en los artefactos productivos**.
+No subir `node_modules`, secretos, `.env` reales, bases, backups, documentos/celdas de clientes, logs ni archivos de release generados. Las dependencias se reproducen con `npm ci`; la selección aprobada está en [CHECKPOINT-INCLUSIONES-EXCLUSIONES.md](CHECKPOINT-INCLUSIONES-EXCLUSIONES.md). Los docs revisados pueden vivir en Git, pero **ningún Markdown de desarrollo entra en `public/`, `dist/` ni en los artefactos productivos**.

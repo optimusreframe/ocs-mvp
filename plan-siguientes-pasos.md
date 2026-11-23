@@ -6,7 +6,7 @@ Objetivo intacto: convertir OCS en plataforma web full-stack de producción para
 
 | Prioridad | Trabajo pendiente | Entrega y prueba de salida |
 |---|---|---|
-| P0 | Consolidar repositorio y handoff, reconciliar las 2 revisiones remotas y 16 locales divergentes, revisar exclusiones con el usuario | Árbol auditado, secretos/datos excluidos, docs y checks reproducibles; push sin fuerza tras aprobación de exclusiones; no desplegar Pages |
+| Hecho | Consolidar repositorio y handoff, reconciliar las 2 revisiones remotas y 16 locales divergentes, revisar exclusiones con el usuario | Checkpoint `08733a7` aprobado y publicado en main; árbol remoto verificado, sin force push ni despliegue de Pages. Código, pruebas, docs y mapas seleccionados preservados |
 | P0 | Reconciliar WIP T2373 con último cierre T2372 | SDK/controller/view del lifecycle identificados; aprobar flujos reales requester→reviewer, reject/cancel/reverse y guardas, o mantenerlos explícitamente como WIP |
 | P0 | Recuperación del lifecycle con misma versión tras reload sin cuerpo RAM | No auto-retry/forget; demostrar con solicitudes retenidas que no quedan efectos tardíos admisibles antes de retirar un pendiente; versión avanzada no atribuye un nonce original |
 | P1 | Completar Import Center 35 | Mapping dinámico de customfields; CSV masivo/chunks con revisión por lote, dedupe/conflictos, fuentes/versiones, aprobación independiente, lineage y rollback elegible; criterios integrales uno por uno |
