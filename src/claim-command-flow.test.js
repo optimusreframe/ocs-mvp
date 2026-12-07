@@ -25,3 +25,20 @@ test('Claim context replacement during capability await prevents old reads and s
 test('Claim disposal during writer acknowledgement preserves durable correlation',async()=>{const f=setup(),flow=createFlow(f.options);await assert.rejects(flow.write({assign:async()=>{flow.dispose();return{id,version:3}}},f.command,key));assert.ok(f.journal.pending());assert.equal(f.journal.read().marker.key,key)});
 test('Claim blocked storage never dispatches a writer',async()=>{const f=setup(),flow=createFlow(f.options);let writes=0;f.storage.setItem=()=>{throw Error('blocked')};await assert.rejects(flow.write({assign:async()=>writes++},f.command,key),{code:'CLAIM_COMMAND_STORAGE_UNAVAILABLE'});assert.equal(writes,0)});
 test('Claim malformed outcome cannot substitute another parent, nonce family, record or authority',async()=>{for(const over of[{clientId:key},{kind:'transition'},{reopen:true},{recordId:key},{version:3}]){const f=setup();f.journal.retain(f.input);const flow=createFlow(f.options),r=recovery(f),read=r.sdk.readIntent;r.sdk.readIntent=async(...args)=>({...await read(...args),...over});assert.equal(await flow.resolve(r.client,r.sdk),false);assert.deepEqual(r.calls,['read']);assert.ok(flow.pending())}});
+
+test('dedicated reopening preserves the original ambiguous journal when a later exact retry returns 412',async()=>{
+ const f=setup('transition',true),options={...f.options,retireRejectedTransition:true},flow=createFlow(options);
+ let writes=0;
+ const writer={transition:async()=>{
+   if(++writes===1)throw Error('Response lost');
+   throw Object.assign(Error('Original version is stale'),{status:412});
+ }};
+ await assert.rejects(flow.write(writer,f.command,key),/Response lost/);
+ const original=[...f.data];assert.equal(original.length,1);
+ await assert.rejects(flow.write(writer,f.command,key),{status:412});
+ assert.deepEqual([...f.data],original);assert.equal(writes,2);
+ flow.dispose();const reloaded=createFlow(options);
+ await assert.rejects(reloaded.write(writer,f.command,key));assert.equal(writes,2);assert.deepEqual([...f.data],original);
+ const proof=recovery(f,'committed');
+ assert.equal(await reloaded.resolve(proof.client,proof.sdk),true);assert.deepEqual(proof.calls,['read','current']);assert.equal(f.data.size,0);
+});

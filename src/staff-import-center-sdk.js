@@ -1,3 +1,7 @@
+import {absenceReader} from './staff-import-claimwizard-absences.js';
+import {claimWizardExceptionMethods} from './staff-import-claimwizard-exception-sdk.js';
+import {claimWizardResolutionMethods} from './staff-import-claimwizard-resolution-sdk.js';
+import {claimWizardImportReads} from './staff-import-claimwizard-sdk.js';
 import {projectImportBatchReview,validateImportBatchReviewReference} from './staff-import-batch-review.js';
 import {clientAssetId as uuid,closedAssetObject as closed} from './staff-client-asset-sdk.js';
 export const staffImportSources=Object.freeze(['ClaimWizard','Airtable','Google Sheets']);
@@ -40,7 +44,7 @@ export function projectImportReversalPreview(v,batchId,version){
  if(new Set(items.map(x=>x.sourceRecordId)).size!==items.length||v.canReverse&&(items.length!==v.itemCount||all.length||items.some(x=>!x.eligible||x.blockers.length)))throw Error('Incomplete or inconsistent import reversal eligibility.');
  return Object.freeze({...v,batchId,items:Object.freeze(items),blockers:all});
 }
-export function createStaffImportCenterSdk({read,timeoutMs=15000}={}){
+export function createStaffImportCenterSdk({read,restartGeneration,previewProposal,writeResolution,writeException,writeCorrection,timeoutMs=15000}={}){
  if(typeof read!=='function'||!integer(timeoutMs,1,30000))throw TypeError('A bounded authenticated import reader is required.');
  async function request(fn,signal){
   if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'))throw TypeError('Invalid import cancellation signal.');
@@ -52,5 +56,5 @@ export function createStaffImportCenterSdk({read,timeoutMs=15000}={}){
   const{cursor:after=null,limit=25,signal,...raw}=input,f=staffImportFilters(mode,raw);if(!cursor(after)||!integer(limit,1,100))throw TypeError('Invalid import page cursor or limit.');const query=new URLSearchParams({limit:String(limit),...(f.source?{source:f.source}:{}),...(mode==='batches'?(f.status?{status:f.status}:{}):{sort:f.sort,...(f.q?{q:f.q}:{}),...(f.batchId?{batchId:f.batchId}:{})}),...(after?{cursor:after}:{})});
   return request(async active=>projectImportReadPage(await read('/v1/import-center/'+(mode==='batches'?'batch-summaries':'lineage')+'?'+query,active),mode,f,limit),signal);
  }
- return Object.freeze({async reviewBatch(input){if(!closed(input,['reference'],['signal']))throw TypeError('An owned reviewed batch is required.');const ref=Object.freeze({...validateImportBatchReviewReference(input.reference)});return request(async active=>projectImportBatchReview(await read('/v1/import-center/batches/'+ref.id.toLowerCase(),active),ref),input.signal);},listBatches:input=>list('batches',input),listRecords:input=>list('records',input),async reversalPreview(input){if(!closed(input,['batchId','version'],['signal'])||!uuid(input.batchId)||!integer(input.version,1))throw TypeError('An exact reviewed import batch is required.');const id=input.batchId.toLowerCase(),version=input.version;return request(async active=>projectImportReversalPreview(await read('/v1/import-center/batches/'+id+'/reversal-preview',active),id,version),input.signal);}});
+ return Object.freeze({readClaimWizardAbsences:absenceReader({read,request}),...claimWizardExceptionMethods({read,writeException,request}),...claimWizardResolutionMethods({read,writeResolution,writeCorrection,request}),...claimWizardImportReads({read,request,previewProposal,restartGeneration}),async reviewBatch(input){if(!closed(input,['reference'],['signal']))throw TypeError('An owned reviewed batch is required.');const ref=Object.freeze({...validateImportBatchReviewReference(input.reference)});return request(async active=>projectImportBatchReview(await read('/v1/import-center/batches/'+ref.id.toLowerCase(),active),ref),input.signal);},listBatches:input=>list('batches',input),listRecords:input=>list('records',input),async reversalPreview(input){if(!closed(input,['batchId','version'],['signal'])||!uuid(input.batchId)||!integer(input.version,1))throw TypeError('An exact reviewed import batch is required.');const id=input.batchId.toLowerCase(),version=input.version;return request(async active=>projectImportReversalPreview(await read('/v1/import-center/batches/'+id+'/reversal-preview',active),id,version),input.signal);}});
 }

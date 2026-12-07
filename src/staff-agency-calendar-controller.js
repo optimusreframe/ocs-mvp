@@ -8,11 +8,11 @@ const lane=kind=>({page:null,context:null,busy:false,error:'',filters:filters(ki
 const fingerprint=s=>JSON.stringify([s.role,s.accessPolicyVersion,Object.entries(s.accessPolicy).sort()]);
 export function createStaffAgencyCalendarController({client,getContext,getStorage,onChange=()=>{},onAuthError=()=>{},onOpenTask=()=>{},now=()=>new Date()}){
  const origin=getContext(),agency=origin?.selectedAgency,identity={agencyId:agency?.agencyId,membershipId:agency?.membershipId,role:agency?.role};
- let disposed=false,generation=0,sdk=null,receipt=null,civil=null,verified=false,checking=false,message='unverified',caps=[],range=null,anchor='',monthDraft='',dateDraft='',layout='month',period='month',detail=null,detailToken=0,detailBusy=false,detailError='',detailOwner=null;
+ let disposed=false,generation=0,exactIntent=0,sdk=null,receipt=null,civil=null,verified=false,checking=false,message='unverified',caps=[],range=null,anchor='',monthDraft='',dateDraft='',layout='month',period='month',detail=null,detailToken=0,detailBusy=false,detailError='',detailOwner=null;
  let creation,commands;let lanes=Object.fromEntries(kinds.map(k=>[k,lane(k)]));
  const current=()=>{try{return!disposed&&origin?.mode==='workspace-unavailable'&&getContext()===origin&&origin.selectedAgency===agency&&Object.entries(identity).every(([k,v])=>typeof v==='string'&&v&&agency[k]===v)}catch{return false}};
  const emit=()=>{if(!disposed)onChange()};
- function clear(reason){if(reason!=='unverified'){range=null;anchor='';monthDraft='';dateDraft='';layout='month';period='month'}generation++;creation?.reset();commands?.reset();detailToken++;verified=false;checking=false;message=reason;caps=[];receipt=null;civil=null;detail=null;detailBusy=false;detailError='';detailOwner=null;lanes=Object.fromEntries(kinds.map(k=>[k,lane(k)]));}
+ function clear(reason){if(reason!=='unverified'){range=null;anchor='';monthDraft='';dateDraft='';layout='month';period='month'}generation++;exactIntent++;creation?.reset();commands?.reset();detailToken++;verified=false;checking=false;message=reason;caps=[];receipt=null;civil=null;detail=null;detailBusy=false;detailError='';detailOwner=null;lanes=Object.fromEntries(kinds.map(k=>[k,lane(k)]));}
  const own=g=>current()&&g===generation;
  const allowed=k=>verified&&caps.includes(cap(k));
  function clearDetail(){detail=null;detailToken++;detailBusy=false;detailError='';detailOwner=null}
@@ -26,11 +26,12 @@ export function createStaffAgencyCalendarController({client,getContext,getStorag
   return true;
  }
  function context(value,g){if(!own(g))return false;if(civil&&(civil.settingsVersion!==value.settingsVersion||civil.timeZone!==value.timeZone)){clear('zoneChanged');emit();return false}civil=value;if(!range){anchor=calendarDateKey(now(),value.timeZone);monthDraft=anchor.slice(0,7);dateDraft=anchor;range=calendarRangeForDate({date:anchor,view:period})}return true}
- async function load(kind,{more=false}={}){
+ async function load(kind,{more=false,keepExact=null}={}){
+  if(keepExact===null)exactIntent++;
   if(!current()||!kinds.includes(kind)||!allowed(kind))return false;
   const g=generation,parent=lanes[kind];if(parent.busy||more&&!parent.page?.nextCursor)return false;
   const token=++parent.token,cursor=more?parent.page.nextCursor:null,base=parent.page;parent.busy=true;parent.error='';if(!more){parent.page=null;if(detailOwner===kind)clearDetail()}emit();
-  const active=()=>own(g)&&lanes[kind]===parent&&parent.token===token&&allowed(kind);
+   const active=()=>own(g)&&lanes[kind]===parent&&parent.token===token&&allowed(kind)&&(keepExact===null||exactIntent===keepExact);
   try{
    if(!await permission(g)||!active())return false;const before=await sdk.context(kind==='tasks'?'tasks':'events');if(!active()||!context(before,g))return false;
    if(more&&(!parent.context||parent.context.settingsVersion!==before.settingsVersion||parent.context.timeZone!==before.timeZone))throw Object.assign(Error(),{code:'CALENDAR_CONTEXT_CHANGED'});
@@ -52,42 +53,44 @@ export function createStaffAgencyCalendarController({client,getContext,getStorag
  const readable=()=>!checking&&Boolean(civil)&&allowed('events');
  const captureAuthority=()=>current()&&readable()&&civil?{generation,receipt,civil:{...civil}}:null;
  async function checkAuthority(proof,{write=false}={}){const active=()=>proof&&own(proof.generation)&&readable()&&(!write||writable())&&receipt===proof.receipt&&sameCivil(civil,proof.civil);if(!active()||!await permission(proof.generation)||!active())return false;const next=await sdk.context('events');if(!active()||!context(next,proof.generation)||!active()||!await permission(proof.generation))return false;return active()}
- function commandError(error){if(failure(error))return;if(error.status===403){caps=caps.filter(c=>!['calendar.read','calendar.write'].includes(c));for(const k of ['events','reminders'])retire(k);creation.reset();commands.reset();emit()}}
- async function refreshEvents(){for(const k of ['events','reminders']){lanes[k].token++;lanes[k].busy=false;lanes[k].page=null;lanes[k].error='';if(detailOwner===k)clearDetail()}await Promise.all(['events','reminders'].filter(allowed).map(k=>load(k)))}
+ function commandError(error){if(failure(error))return;if(error.status===403){caps=caps.filter(c=>c!=='calendar.write');creation.reset();commands.reset();emit()}}
+ async function refreshEvents(record=null){for(const k of ['events','reminders']){lanes[k].token++;lanes[k].busy=false;lanes[k].page=null;lanes[k].error='';if(detailOwner===k)clearDetail()}await Promise.all(['events','reminders'].filter(allowed).map(k=>load(k)));if(record?.id&&record.claimId&&current()&&allowed('events'))await api.openExact(record.id,record.claimId)}
  commands=createAgencyCalendarCommands({client,getContext,getStorage,current,canRead:readable,canWrite:writable,captureAuthority,checkAuthority,onChange:emit,onError:commandError,onResolved:refreshEvents,
   peerPending(){if(!creation)return false;const s=creation.view();return Boolean(s.draft||s.review||s.busy||s.pending||s.storageError)}
  });
  creation=createAgencyCalendarCreation({client,getContext,getStorage,current,canWrite:writable,isBlocked:()=>commands.blocksCreation(),now,onChange:emit,
   captureAuthority:()=>current()&&writable()&&civil?{generation,receipt,civil:{...civil}}:null,
   async checkAuthority(proof){const active=()=>proof&&own(proof.generation)&&writable()&&receipt===proof.receipt&&sameCivil(civil,proof.civil);if(!active()||!await permission(proof.generation)||!active())return false;const next=await sdk.context('events');if(!active()||!context(next,proof.generation)||!active()||!await permission(proof.generation))return false;return active()},
-  onError(error){if(failure(error))return;if(error.status===403){caps=caps.filter(c=>!['calendar.read','calendar.write'].includes(c));for(const k of ['events','reminders'])retire(k);creation.reset();emit()}},
+  onError(error){if(failure(error))return;if(error.status===403){caps=caps.filter(c=>c!=='calendar.write');creation.reset();emit()}},
   onResolved:refreshEvents,
  });
  const navigationBlocked=()=>{const a=creation.view(),b=commands.view();return checking||Boolean(a.draft||a.review||a.busy||a.pending||b.draft||b.review||b.busy||b.pending||writable()&&(a.storageError||b.storageError))};
- async function selectDate(value,view=period){
+ async function selectDate(value,view=period,keepExact=null){
+  if(keepExact===null)exactIntent++;
   if(!current()||!verified||!civil||navigationBlocked())return false;
   let next;try{next=calendarRangeForDate({date:value,view})}catch{return false}
   const changed=!range||range.from!==next.from||range.to!==next.to;
   anchor=value;dateDraft=value;monthDraft=value.slice(0,7);period=view;
   if(changed){if(detailOwner!=='reminders')clearDetail();range=next;for(const k of ['events','tasks']){lanes[k].token++;lanes[k].busy=false;lanes[k].page=null;lanes[k].context=null;lanes[k].error=''}}
-  emit();if(changed)await Promise.all(['events','tasks'].filter(allowed).map(k=>load(k)));return true;
+  emit();if(changed)await Promise.all(['events','tasks'].filter(allowed).map(k=>load(k,{keepExact})));return keepExact===null||exactIntent===keepExact;
  }
  const api={current,creation,commands,
   view(){if(!current())clear('context');return{verified,checking,message,caps:[...caps],range:range?{...range}:null,anchor,monthDraft,dateDraft,layout,period,navigationBlocked:navigationBlocked(),civil,detail,detailBusy,detailError,creation:creation.view(),commands:commands.view(),lanes:Object.fromEntries(kinds.map(k=>{const v=lanes[k];return[k,{page:v.page,context:v.context,busy:v.busy,error:v.error,filters:{...v.filters},draft:{...v.draft},allowed:allowed(k)}]}))}},
   async verify(){if(!current()){clear('context');emit();return false}clear('unverified');checking=true;const g=generation;emit();try{if(!await permission(g)||!own(g))return false;sdk=await client.calendar();if(!own(g))return false;message='';await Promise.all(kinds.filter(allowed).map(k=>load(k)));return own(g)}catch(error){if(own(g)&&!failure(error)){clear(error.status===403?'denied':'readError');emit()}return false}finally{if(own(g))checking=false;emit()}},
   load,more:kind=>load(kind,{more:true}),
-  draft(kind,value){if(!current()||!allowed(kind)||!value||Object.keys(value).some(k=>!Object.hasOwn(filters(kind),k)))return false;lanes[kind].draft={...lanes[kind].draft,...value};return true},
+  draft(kind,value){exactIntent++;if(!current()||!allowed(kind)||!value||Object.keys(value).some(k=>!Object.hasOwn(filters(kind),k)))return false;lanes[kind].draft={...lanes[kind].draft,...value};return true},
   apply(kind){if(!current()||!allowed(kind)||lanes[kind].busy)return false;lanes[kind].filters={...lanes[kind].draft};lanes[kind].token++;lanes[kind].page=null;if(detailOwner===kind)clearDetail();return load(kind)},
-  monthDraft(value){if(current()&&!navigationBlocked())monthDraft=value},
-  dateDraft(value){if(current()&&!navigationBlocked())dateDraft=value},
+  monthDraft(value){exactIntent++;if(current()&&!navigationBlocked())monthDraft=value},
+  dateDraft(value){exactIntent++;if(current()&&!navigationBlocked())dateDraft=value},
   date:selectDate,
   async month(value,offset=0){let next;try{next=calendarRangeForDate({date:value+'-01',offset,view:period})}catch{return false}return selectDate(next.from)},
   async navigate(offset){if(!current()||!verified||!anchor||!Number.isSafeInteger(offset))return false;let next;try{next=calendarRangeForDate({date:anchor,view:period,offset})}catch{return false}return selectDate(next.from)},
   today(){if(!civil)return false;return selectDate(calendarDateKey(now(),civil.timeZone))},
-  layout(value){if(!current()||!verified||!['month','week','day','list'].includes(value)||navigationBlocked())return false;if(value==='list'){layout=value;emit();return true}let next;try{next=calendarRangeForDate({date:anchor,view:value})}catch{return false}layout=value;return selectDate(anchor,value)},
+  layout(value){exactIntent++;if(!current()||!verified||!['month','week','day','list'].includes(value)||navigationBlocked())return false;if(value==='list'){layout=value;emit();return true}let next;try{next=calendarRangeForDate({date:anchor,view:value})}catch{return false}layout=value;return selectDate(anchor,value)},
   day(value){if(!current()||!verified||navigationBlocked())return false;try{calendarRangeForDate({date:value,view:'day'})}catch{return false}layout='day';return selectDate(value,'day')},
-  async open(kind,row){if(!current()||!allowed(kind)||!lanes[kind].page?.items.includes(row))return false;const g=generation,parent=lanes[kind].page,token=++detailToken;detail=null;detailError='';detailBusy=true;detailOwner=kind;emit();const active=()=>own(g)&&token===detailToken&&allowed(kind)&&lanes[kind].page===parent&&parent.items.includes(row);
+  async open(kind,row,keepExact=null){if(keepExact===null)exactIntent++;if(!current()||!allowed(kind)||!lanes[kind].page?.items.includes(row))return false;const g=generation,parent=lanes[kind].page,token=++detailToken;detail=null;detailError='';detailBusy=true;detailOwner=kind;emit();const active=()=>own(g)&&token===detailToken&&allowed(kind)&&lanes[kind].page===parent&&parent.items.includes(row)&&(keepExact===null||exactIntent===keepExact);
    try{if(!await permission(g)||!active())return false;const before=await sdk.context(kind==='tasks'?'tasks':'events');if(!active()||!context(before,g))return false;if(kind==='tasks'){await onOpenTask(row.id,active);return active()}const value=await sdk.event(row.id);if(!active())return false;const after=await sdk.context('events');if(!active()||!context(after,g)||!await permission(g)||!active())return false;if(value.version!==row.version||value.claimId!==row.claimId)throw Object.assign(Error(),{status:409});detail=Object.freeze({kind,record:value});return true}catch(error){if(!active())return false;if(!failure(error)){if(error.status===403){caps=caps.filter(c=>c!==cap(kind));for(const k of kinds)if(cap(k)===cap(kind))retire(k)}else{detailError=[404,409].includes(error.status)?'changed':'readError';if(detailError==='changed')lanes[kind].page=null}}return false}finally{if(own(g)&&token===detailToken)detailBusy=false;emit()}},
+  async openExact(eventId,expectedClaimId=null){if(!current()||!allowed('events')||navigationBlocked())return false;const g=generation,intent=++exactIntent;let token=++detailToken;detail=null;detailError='';detailBusy=true;detailOwner='events';emit();const activeIntent=()=>own(g)&&intent===exactIntent&&allowed('events');let active=()=>activeIntent()&&token===detailToken;try{if(!await permission(g)||!active())return false;const before=await sdk.context('events');if(!active()||!context(before,g))return false;const first=await sdk.event(eventId);if(!active())return false;const after=await sdk.context('events');if(!active()||!context(after,g)||!await permission(g)||!active())return false;if(first.id!==eventId||expectedClaimId!==null&&first.claimId!==expectedClaimId)throw Object.assign(Error(),{status:409});const day=calendarDateKey(first.startsAt,after.timeZone);detailBusy=false;emit();if(!activeIntent()||navigationBlocked())return false;layout='day';if(!await selectDate(day,'day',intent)||!activeIntent())return false;const page=lanes.events.page;if(!page)return false;const row=page.items.find(item=>item.id===eventId);if(row){if(expectedClaimId!==null&&row.claimId!==expectedClaimId||calendarDateKey(row.startsAt,after.timeZone)!==day)throw Object.assign(Error(),{status:409});return api.open('events',row,intent)}token=++detailToken;active=()=>activeIntent()&&token===detailToken;detail=null;detailError='';detailBusy=true;detailOwner='events';emit();if(!await permission(g)||!active())return false;const currentContext=await sdk.context('events');if(!active()||!context(currentContext,g)||currentContext.timeZone!==after.timeZone||currentContext.settingsVersion!==after.settingsVersion)return false;const record=await sdk.event(eventId);if(!active())return false;const confirmedContext=await sdk.context('events');if(!active()||!context(confirmedContext,g)||!await permission(g)||!active())return false;if(record.id!==eventId||expectedClaimId!==null&&record.claimId!==expectedClaimId||calendarDateKey(record.startsAt,confirmedContext.timeZone)!==day)throw Object.assign(Error(),{status:409});detail=Object.freeze({kind:'events',record});return true}catch(error){if(!activeIntent())return false;if(!failure(error)){if(error.status===403){caps=caps.filter(c=>c!=='calendar.read');for(const k of['events','reminders'])retire(k)}else detailError=[404,409].includes(error.status)?'changed':'readError'}return false}finally{if(own(g)&&token===detailToken)detailBusy=false;emit()}},
   dispose(){disposed=true;clear('context')}
  };
  return Object.freeze(api);

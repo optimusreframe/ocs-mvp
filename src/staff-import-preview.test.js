@@ -1,4 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {previewClaimImport} from '../packages/ocs-domain/src/import-preview.js';
 import {parseStaffImportCsv,staffImportPreviewInput,projectStaffImportPreview,createStaffImportPreviewSdk,importMappingStatus,importPreviewFields} from './staff-import-preview-sdk.js';
 import {fixture,csvText,csvRow,csvFile,response,deferred,capabilities} from './staff-import-preview-test-fixture.js';
 const parsed=()=>parseStaffImportCsv(csvText()),input=()=>{const p=parsed();return staffImportPreviewInput(p.rows,p.mapping);};
@@ -20,3 +21,35 @@ for(const mode of ['auth','agency','member','role','inactive','hide','dispose'])
 test('Staff preview transient failure requires explicit reselection, retains no private file or body',async()=>{const f=fixture(),c=f.create();await c.selectFile(csvFile());f.hooks.preview=()=>{throw Object.assign(Error('PRIVATE server detail'),{status:503});};await c.preview();assert.equal(c.state.error,'readError');assert.equal(c.state.rowCount,0);assert.deepEqual(c.state.mapping,{});assert.equal(c.state.result,null);assert.equal(f.calls.filter(x=>x[0]==='preview').length,1);c.dispose();});
 test('Staff optional source version never reads an unrelated CSV column literally named undefined',()=>{const p=parseStaffImportCsv(csvText().replace('"source record id"','"undefined"')),mapping={...p.mapping,sourceRecordId:'undefined'};delete mapping.sourceVersion;const body=staffImportPreviewInput(p.rows,mapping),dto=projectStaffImportPreview(response(body),body);assert.equal(dto.rows[0].sourceVersion,null);assert.equal(dto.rows[0].sourceRecordId,'CW-PREVIEW-1');});
 test('Staff proposal transfer captures only current explicit projected input and retires on mapping edit or hide',async()=>{const f=fixture(),c=f.create();await c.selectFile(csvFile());await c.preview();const first=c.captureProposal();assert.equal(first.current(),true);assert.doesNotMatch(JSON.stringify(first.input),/NEVER SEND|unused PRIVATE/);c.editMapping('sourceVersion','');assert.equal(first.current(),false);assert.equal(c.captureProposal(),null);await c.preview();const second=c.captureProposal();assert.equal(second.current(),true);c.hide();assert.equal(second.current(),false);c.dispose();});
+
+test('Changing field visibility during the preview discards private rows and the staged mapping', async () => {
+  const f = fixture(), c = f.create();
+  const field = { id: crypto.randomUUID(), entityType: 'claim', fieldKey: 'csv_amount', label: 'Private amount', fieldType: 'number', canEdit: true, required: true, version: 1, status: 'active' };
+  let visible = true;
+  f.client.readCustomFields = async entity => entity === 'claim' && visible ? [field] : [];
+  const raw = csvText([csvRow('MAPPED', { 'unused PRIVATE': '0' })]);
+  assert.equal(await c.selectFile(csvFile(raw)), true);
+  assert.equal(await c.loadFields(), true);
+  assert.equal(c.editCustomMapping(c.state.definitions[0], 'unused PRIVATE'), true);
+  f.hooks.preview = input => {
+    visible = false;
+    return { ...response(input), ...previewClaimImport({ ...input, customFieldDefinitions: [field] }) };
+  };
+  assert.equal(await c.preview(), false);
+  assert.equal(c.state.error, 'fieldsChanged');
+  assert.equal(c.state.definitions, null);
+  assert.equal(c.state.rowCount, 0);
+  assert.equal(c.captureProposal(), null);
+  c.dispose();
+});
+
+test('Mapped review binds normalized values to their explicit CSV cells', () => {
+  const { rows, mapping } = parseStaffImportCsv(csvText([csvRow('MAPPED', { 'unused PRIVATE': '0' })]));
+  const field = { id: crypto.randomUUID(), entityType: 'claim', fieldKey: 'csv_amount', label: 'Amount', fieldType: 'number', canEdit: true, required: true, version: 1, status: 'active' };
+  const input = staffImportPreviewInput(rows, mapping, { claim: { csv_amount: 'unused PRIVATE' } }, [{ id: field.id, version: 1 }]);
+  const raw = { ...response(input), ...previewClaimImport({ ...input, customFieldDefinitions: [field] }) };
+  assert.equal(projectStaffImportPreview(raw,input).rows[0].customFields[0].value, 0);
+  raw.rows[0].claim.customFields.csv_amount = 1;
+  raw.rows[0].claim.customFieldReview[0].value = 1;
+  assert.throws(() => projectStaffImportPreview(raw,input));
+});

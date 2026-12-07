@@ -5,12 +5,12 @@ import { request as httpRequest } from 'node:http';
 import { createOpaqueSessionToken } from '../auth/session-cookie.js';
 import { createStaffClaimsWorkspace } from '../../src/staff-claims-workspace.js';
 
-export async function createPortalStaffCookieFixture({ admin, agencyId, upstream, publicOrigin, principalId = null }) {
+export async function createPortalStaffCookieFixture({ admin, agencyId, upstream, publicOrigin, principalId = null, role = 'agency_admin' }) {
   assert.ok(process.env.OCS_API_TEST_TEMPLATE_DATABASE_NAME);
   assert.equal(new URL(upstream).hostname, '127.0.0.1');
   assert.equal(new URL(publicOrigin).protocol, 'https:');
-  const current = (await admin.query(`SELECT m.user_id AS id,m.id AS "membershipId" FROM memberships m JOIN auth_principals p ON p.id=m.user_id WHERE m.agency_id=$1 AND m.role='agency_admin' AND m.status='active' AND p.status='active' AND ($2::uuid IS NULL OR m.user_id=$2) ORDER BY m.id LIMIT 1`, [agencyId,principalId])).rows[0];
-  assert.ok(current, 'Synthetic agency administrator exists');
+  const current = (await admin.query(`SELECT m.user_id AS id,m.id AS "membershipId" FROM memberships m JOIN auth_principals p ON p.id=m.user_id WHERE m.agency_id=$1 AND m.role=$3 AND m.status='active' AND p.status='active' AND ($2::uuid IS NULL OR m.user_id=$2) ORDER BY m.id LIMIT 1`, [agencyId,principalId,role])).rows[0];
+  assert.ok(current, 'Synthetic active staff member exists');
   const issuer = 'https://identity.example.invalid', subject = 't2317-synthetic-' + randomUUID();
   const session = createOpaqueSessionToken();
   await admin.query(`INSERT INTO auth_identity_bindings(issuer,subject,principal_id,status,verified_at) VALUES($1,$2,$3,'active',clock_timestamp())`, [issuer,subject,current.id]);

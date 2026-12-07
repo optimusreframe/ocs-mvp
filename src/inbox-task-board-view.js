@@ -1,3 +1,4 @@
+import {inboxLabel} from './staff-task-inbox-labels.js';
 export const inboxBoardLabels = Object.freeze({
   view:['Vista de tareas','Task view'], list:['Lista','List'], board:['Tablero Kanban','Kanban board'],
   loaded:['Tareas cargadas','Loaded tasks'],
@@ -21,7 +22,7 @@ let sequence = 0;
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text !== undefined) node.textContent = String(text);
+  if (text !== undefined) node.textContent = inboxLabel(String(text));
   return node;
 };
 export const inboxBoardText = key => inboxBoardLabels[key]?.[globalThis.document?.documentElement?.lang === 'en' ? 1 : 0] ?? key;

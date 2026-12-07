@@ -1,6 +1,4 @@
 const catalog = [
-  {"role": "ocs_agency_logo_intent_transition", "migration": "463_agency_logo_private_intake.sql", "checksum": "cc603032faaa72afbfdf0a09425825dfb5f1aa3a29b7ba7c79eacddf7562735a", "login": false, "bypassRls": false, "runnerRecipe": true},
-  {"role": "ocs_agency_logo_public_reader", "migration": "466_public_agency_logo_projection.sql", "checksum": "e7092e9070856abaab96de3219148dfc88a054870ad0c88ecc24901d824aff64", "login": false, "bypassRls": false, "runnerRecipe": true},
   {
     "role": "ocs_scanner",
     "migration": "018_document_scan_worker.sql",
@@ -151,6 +149,22 @@ const catalog = [
     "checksum": "393805ae93dc0a00cb512194012450340f5f91f4e4440a491f6ab3812c8df81e",
     "login": false,
     "bypassRls": true,
+    "runnerRecipe": true
+  },
+  {
+    "role": "ocs_agency_logo_intent_transition",
+    "migration": "463_agency_logo_private_intake.sql",
+    "checksum": "cc603032faaa72afbfdf0a09425825dfb5f1aa3a29b7ba7c79eacddf7562735a",
+    "login": false,
+    "bypassRls": false,
+    "runnerRecipe": true
+  },
+  {
+    "role": "ocs_agency_logo_public_reader",
+    "migration": "466_public_agency_logo_projection.sql",
+    "checksum": "e7092e9070856abaab96de3219148dfc88a054870ad0c88ecc24901d824aff64",
+    "login": false,
+    "bypassRls": false,
     "runnerRecipe": true
   }
 ];

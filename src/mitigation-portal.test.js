@@ -1,3 +1,4 @@
+import { consumeStaffLoginReturn, rememberStaffLogin } from './staff-login-return.js';
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createMitigationPortalApi} from './mitigation-portal-api.js';import {mountMitigationPortal} from './mitigation-portal-view.js';import {mitigationPortalFixture,mitigationClaim,mitigationRequest,mitigationClaimId,mitigationScopeA as A,mitigationScopeB as B,mitigationResponse as response,mitigationDeferred} from './mitigation-portal-test-fixture.js';import {sharedDocument,sharedText,waitShared} from './staff-shared-view-dom-fixture.js';
 const origin='https://ocs.example.invalid';
 test('Partner API uses only same-origin Cookie and non-credential scope, exact DTOs and post-read session verification',async()=>{const calls=[],api=createMitigationPortalApi({origin,fetchImpl:async(url,options)=>{calls.push({url,options});return response(url.includes('/auth/')?{authenticated:true}:{items:[mitigationClaim()],nextCursor:null})}});assert.equal(await api.session(),A);const page=await api.claims({scope:A});assert.ok(Object.isFrozen(page)&&Object.isFrozen(page.items[0])&&Object.isFrozen(page.items[0].sharedSections));assert.equal(calls.length,3);assert.equal(calls[1].options.headers['if-ocs-mitigation-session-scope'],A);assert.equal(calls[1].options.credentials,'same-origin');assert.equal(calls[1].options.cache,'no-store');assert.equal(calls[1].options.redirect,'error');assert.equal(calls[1].options.referrerPolicy,'no-referrer');assert.deepEqual(Object.keys(calls[1].options.headers).sort(),['accept','if-ocs-mitigation-session-scope']);assert.throws(()=>api.claims({scope:A,agencyId:'chosen'}));});
@@ -18,4 +19,49 @@ test('Partner old-owner logout mismatch cannot retry against a new Cookie withou
 async function viewSetup(t){const h=mitigationPortalFixture(),doc=sharedDocument('es'),root=doc.createElement('main');doc.body.append(root);const view=mountMitigationPortal(root,{api:h.api,document:doc,window:{addEventListener(){},removeEventListener(){}},language:'es'});await waitShared(()=>view.controller.state.phase==='ready');t.after(()=>view.dispose());const control=k=>root.querySelectorAll('[data-mitigation-focus]').find(n=>n.dataset.mitigationFocus===k);return{...h,doc,root,view,control,text:()=>sharedText(root)};}
 test('Partner view uses literal values, preserves language without a private read and shows requests only after current access',async t=>{const h=await viewSetup(t);assert.match(h.text(),/PRIVATE <b>shared address<\/b>/);assert.equal(h.root.querySelectorAll('b').length,0);const count=h.calls.length;h.control('language').events.click();assert.equal(h.calls.length,count);assert.match(h.text(),/Shared claims/);h.control('open-'+mitigationClaimId).events.click();await waitShared(()=>Boolean(h.view.controller.state.selected));assert.match(h.text(),/PRIVATE received body/);assert.equal(h.root.querySelectorAll('script').length,0);assert.equal(h.root.querySelectorAll('input').length,0);assert.equal(h.root.querySelectorAll('textarea').length,0);h.control('back').events.click();await waitShared(()=>!h.view.controller.state.selected);assert.doesNotMatch(h.text(),/PRIVATE received body/);});
 test('Partner view removes private DOM on hide and old controls cannot dispatch after retirement',async t=>{const h=await viewSetup(t),stale=h.control('open-'+mitigationClaimId),before=h.calls.length;h.doc.hidden=true;h.doc.emit('visibilitychange',h.doc);assert.doesNotMatch(h.text(),/PRIVATE/);stale.events.click();assert.equal(h.calls.length,before);h.setScope(null);h.doc.hidden=false;h.doc.emit('visibilitychange',h.doc);await waitShared(()=>h.view.controller.state.phase==='anonymous');assert.doesNotMatch(h.text(),/PRIVATE/);assert.match(h.text(),/No hay una sesión/);});
-for(const hash of['#mitigation','#portal',''])test('Compiled entry realm is isolated and changes require document reload: '+hash,async()=>{const source=readFileSync(new URL('./bootstrap.js',import.meta.url),'utf8').replaceAll('import.meta.env.DEV','false').replaceAll('await import(','await load('),listeners={},loads=[],doc=sharedDocument('es'),win={location:{hash,reload(){win.reloaded=true}},addEventListener:(k,fn)=>listeners[k]=fn};doc.querySelectorAll=()=>[];doc.body.classList={remove(){}};const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;await new AsyncFunction('window','document','load',source)(win,doc,async module=>{loads.push(module);return{mountPublicMitigation(){},mountPublicPortal(){}}});assert.equal(loads.length,1);assert.equal(loads[0],hash==='#mitigation'?'./mitigation-public-entry.js':hash==='#portal'?'./portal-public-entry.js':'./demo-bootstrap.js');win.location.hash=hash==='#mitigation'?'#portal':'#mitigation';listeners.hashchange();assert.equal(win.reloaded,true);});
+async function compiledEntry({hash = '', started = false, expired = false} = {}) {
+  const source = readFileSync(new URL('./bootstrap.js', import.meta.url), 'utf8')
+    .replace("import { consumeStaffLoginReturn } from './staff-login-return.js';", '')
+    .replaceAll('import.meta.env.DEV', 'false')
+    .replaceAll('import.meta.env.BASE_URL', "'/ocs/'")
+    .replaceAll('await import(', 'await load(');
+  const listeners = {}, loads = [], storage = new Map(), doc = sharedDocument('es');
+  const win = {
+    location: { hash, search:'', pathname:'/', replace(path){ win.replaced = path; }, reload(){ win.reloaded = true; } },
+    sessionStorage: { getItem:key=>storage.get(key) ?? null, setItem:(key,value)=>storage.set(key,value), removeItem:key=>storage.delete(key) },
+    addEventListener:(key,fn)=>listeners[key]=fn,
+  };
+  if (started) rememberStaffLogin(win);
+  if (expired) for (const key of storage.keys()) storage.set(key, String(Date.now() - 86400000));
+  doc.querySelectorAll = () => [];
+  doc.body.classList = { remove(){} };
+  const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+  await new AsyncFunction('window', 'document', 'load', 'consumeStaffLoginReturn', source)(win, doc, async module => {
+    loads.push(module);
+    return { mountPublicMitigation(){}, mountPublicPortal(){} };
+  }, consumeStaffLoginReturn);
+  return { loads, win, listeners, storage };
+}
+
+for (const hash of ['#mitigation','#portal','']) test('Compiled entry realm is isolated and changes require document reload: '+hash, async () => {
+  const { loads, win, listeners } = await compiledEntry({ hash, started: Boolean(hash) });
+  assert.deepEqual(loads, [hash === '#mitigation' ? './mitigation-public-entry.js' : hash === '#portal' ? './portal-public-entry.js' : './demo-bootstrap.js']);
+  assert.equal(win.replaced, undefined);
+  win.location.hash = hash === '#mitigation' ? '#portal' : '#mitigation';
+  listeners.hashchange();
+  assert.equal(win.reloaded, true);
+});
+
+test('Staff login return selects only the compiled Staff document and consumes its tab marker', async () => {
+  const { loads, win, storage } = await compiledEntry({ started:true });
+  assert.deepEqual(loads, []);
+  assert.equal(win.replaced, '/ocs/staff.html');
+  assert.equal(storage.size, 0);
+});
+
+test('An expired Staff return marker preserves the historical entry', async () => {
+  const { loads, win, storage } = await compiledEntry({ started:true, expired:true });
+  assert.deepEqual(loads, ['./demo-bootstrap.js']);
+  assert.equal(win.replaced, undefined);
+  assert.equal(storage.size, 0);
+});

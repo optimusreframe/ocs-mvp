@@ -146,6 +146,7 @@ const tableClasses = Object.freeze({
   document_family_proposal_evidence: ['document_metadata', 'document_blob'], // Immutable private review observations; RESTRICT parent disposal until reviewed family policy, no standalone TTL/authority.
   document_archive_observations: ['document_metadata', 'document_blob'], // Immutable observed lifecycle facts inherit the parent; never an approved retention clock or independent purge.
   document_version_creation_cancellations: 'document_metadata', // Actor-scoped future fence; no payload, target FK or independent purge.
+  claim_document_content_upload_intents: 'document_metadata', // Spent first-upload keys survive the target and confer no rights over its content.
   document_version_receive_receipts: 'document_metadata', // Actor-scoped spent identity; survives target erasure, no independent purge approval.
   document_version_scan_results: 'document_metadata', // Immutable verification evidence coupled to the parent artifact lifecycle.
   document_versions: ['document_metadata', 'document_blob'], // Private immutable artifact observations; inherits parent lifecycle, no independent purge approval.
@@ -194,6 +195,9 @@ const tableClasses = Object.freeze({
   provider_import_field_mappings: 'agency_configuration',
   provider_import_review_proposals: 'import_staging',
   provider_import_review_conversions: 'import_staging',
+  provider_import_row_resolutions: 'import_staging',
+  provider_import_review_exceptions: 'import_staging',
+  provider_import_exception_corrections: 'import_staging',
   portal_delivery_worker_identities: 'worker_identity',
   portal_delivery_encryption_key_versions: 'cryptographic_key_registry',
   portal_delivery_encryption_key_events: 'cryptographic_key_registry',

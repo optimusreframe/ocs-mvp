@@ -114,19 +114,19 @@ const pathShapeCandidates = routeInventory.evidenceCounts['path-shape-match'] ??
 assert.equal((routeInventory.evidenceCounts['manual-review'] ?? 0) + pathShapeCandidates, routeInventory.routeCount,
   'generated AC-14 evidence counts reconcile to the dynamic route inventory');
 const acceptance = await readFile(path.join(root, 'tasks/acceptance/core-vertical-slice.md'), 'utf8');
-const decisionRegister = await readFile(path.join(root, 'OCS_PRODUCTION_DECISION_REGISTER.md'), 'utf8');
+const approvedDecisionsReference = await readFile(path.join(root, 'docs/references/approved-production-decisions.md'), 'utf8');
 const traceability = await readFile(path.join(root, 'tasks/acceptance/ac-traceability.md'), 'utf8');
 const counts = { local_covered: 0, partial: 0, not_verified: 0, staging_only: 0 };
 assert.deepEqual(criteria.map(item => item.id), Array.from({ length: 19 }, (_, index) => `AC-${String(index + 1).padStart(2, '0')}`), 'AC-01–AC-19 must appear once and in order');
 const ac18 = traceability.match(/^\| AC-18 ·[^\n]+$/m)?.[0] ?? '';
-assert.match(decisionRegister, /Mortgage\/D13:[^\n]*documents\.write[^\n]*Admin[^\n]*Mortgage/,
+assert.match(approvedDecisionsReference, /Mortgage\/D13:[^\n]*documents\.write[^\n]*Admin[^\n]*Mortgage/,
   'the human-approved D13 rule remains recorded');
 assert.match(ac18, /D13 aprobado; falta staging/,
   'AC-18 remains partial for staging without reopening the approved human decision');
 assert.doesNotMatch(ac18, /D13[^|]*(?:pendiente|falta aprobación)/i,
   'AC-18 traceability must not mark the approved D13 decision as pending');
 
-const approvedDecisions = decisionRegister.match(/## Decisiones ya registradas\n([\s\S]*?)(?=\n## |$)/)?.[1] ?? '';
+const approvedDecisions = approvedDecisionsReference.match(/## Decisiones aprobadas\n([\s\S]*?)(?=\n## |$)/)?.[1] ?? '';
 assert.match(approvedDecisions, /Entorno dedicado por agencia/i,
   'the user-approved dedicated-agency topology must remain recorded');
 assert.match(approvedDecisions, /elige entre canales verificados disponibles/i,

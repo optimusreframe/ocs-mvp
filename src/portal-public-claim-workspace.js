@@ -6,6 +6,9 @@ import { resolvePortalRequestCategoryState } from './portal-request-category-pol
 export function createPortalPublicClaimWorkspace({ reader, origin = globalThis.location?.origin, fetchImpl = globalThis.fetch, onChange = () => {}, onDenied = () => {}, createKey } = {}) {
   if (new URL(origin).origin !== origin || new URL(origin).protocol !== 'https:') throw new Error('Invalid Portal origin.');
   const attempts = createPortalRequestAttemptStore({ ...(createKey ? { createKey } : {}) });
+  // Only a transient scope failure can leave a recovery record. These records
+  // stay in this tab and are cleared when the Portal session changes.
+  const recovery = new Map();
   let generation = 0; let scope = null; let controller = null; let pending = null;
   const empty = () => ({ claimId: null, language: 'es', welcome: { status: 'hidden' }, requests: { status: 'hidden' }, appointments: { status: 'hidden' }, submission: { status: 'idle' }, draft: { category: '', title: '', body: '' } });
   let state = empty();
@@ -25,8 +28,13 @@ export function createPortalPublicClaimWorkspace({ reader, origin = globalThis.l
     return response.json();
   }
   function denied(token, expected, failure) {
-    if (!current(token, expected) || ![401, 403, 404].includes(failure.status)) return false;
-    reset(); emit(); onDenied(failure); return true;
+    if (!current(token, expected) || (!failure.claimScopeUnverified&&![401, 403, 404].includes(failure.status))) return false;
+    if (failure.status === 401) recovery.clear();
+    else if ([403, 404].includes(failure.status)) recovery.delete(expected.claimId);
+    else if (pending?.dispatched) {
+      recovery.set(expected.claimId, { agencyId: expected.agencyId, sessionGeneration: expected.sessionGeneration, attempt: pending });
+    }
+    reset(); onDenied(failure); emit(); return true;
   }
   async function load(kind, cursor = null) {
     if (!['welcome', 'requests', 'appointments'].includes(kind)) throw new Error('Invalid Portal claim section.');
@@ -40,6 +48,7 @@ export function createPortalPublicClaimWorkspace({ reader, origin = globalThis.l
       const response = await request(`/v1/portal/claims/${expected.claimId}/${kind}${suffix}`);
       const data = kind === 'welcome' ? validatePortalWelcome(response) : validatePortalClaimCollection(response, kind, expected.claimId, expected.visibility);
       if (!current(token, expected) || state[kind].token !== partToken) return;
+      if(!await reader.verifyClaimScope(expected)||!current(token,expected)||state[kind].token!==partToken)return;
       state = { ...state, [kind]: { status: 'ready', data, token: partToken, cursor } }; emit();
     } catch (failure) {
       if (!current(token, expected) || state[kind].token !== partToken || denied(token, expected, failure)) return;
@@ -49,15 +58,21 @@ export function createPortalPublicClaimWorkspace({ reader, origin = globalThis.l
   async function send(retry = false, input) {
     const expected = scope; const token = generation;
     if (!expected || !current(token, expected) || state.requests.status === 'hidden' || state.submission.status === 'sending'
-      || (retry ? state.submission.status !== 'uncertain' : state.submission.status === 'uncertain')) throw new Error('Invalid Portal request state.');
-    const payload = retry ? pending.payload : validatePortalRequestInput(input, expected.visibility);
+      || state.submission.recovered === true || (retry ? state.submission.status !== 'uncertain' : state.submission.status === 'uncertain')) throw new Error('Invalid Portal request state.');
+    const payload = validatePortalRequestInput(retry ? pending.payload : input, expected.visibility);
     if (!retry) pending = { payload, key: attempts.get(expected.claimId, payload) };
     const key = pending.key;
     state = { ...state, draft: { ...payload }, submission: { status: 'sending' } }; emit();
     try {
+      if(!await reader.verifyClaimScope(expected)||!current(token,expected))return;
+      pending.dispatched = true;
       const body = validatePortalRequest(await request(`/v1/portal/claims/${expected.claimId}/requests`, payload, key), expected.claimId, expected.visibility);
       if (body.category !== payload.category || body.title !== payload.title || body.body !== payload.body) throw new Error('Invalid Portal created request.');
       if (!current(token, expected)) return;
+      // The validated 201 is a receipt. Its contents need no further replay.
+      pending = { dispatched: true, acknowledged: true };
+      if(!await reader.verifyClaimScope(expected)||!current(token,expected))return;
+      recovery.delete(expected.claimId);
       pending = null; attempts.clear(); state = { ...state, draft: { category: payload.category, title: '', body: '' }, submission: { status: 'sent' } }; emit();
       await load('requests');
     } catch (failure) {
@@ -70,12 +85,32 @@ export function createPortalPublicClaimWorkspace({ reader, origin = globalThis.l
   return Object.freeze({
     get snapshot() { return state; },
     reset,
+    forgetRecovery() { recovery.clear(); },
+    forgetClaimRecovery(claimId) { recovery.delete(claimId); },
+    startAnotherRequest() {
+      if (!scope || !current(generation, scope) || !state.submission.recovered) return;
+      recovery.delete(scope.claimId);
+      state = { ...state, submission: { status: 'idle' } }; emit();
+    },
     async open(claimId, language = 'es') {
       const next = reader.captureClaimScope(claimId);
       if (!next) throw new Error('Claim unavailable.');
       reset(); scope = next; controller = new AbortController();
+      const token=generation;emit();
+      try{if(!await reader.verifyClaimScope(next)||!current(token,next))return;}
+      catch(error){if(current(token,next))denied(token,next,error);return;}
       const visibility = next.visibility;
-      state = { ...empty(), claimId, language: language === 'en' ? 'en' : 'es',
+      let submission = { status: 'idle' };
+      const saved = recovery.get(claimId);
+      if (saved && saved.sessionGeneration === next.sessionGeneration && saved.agencyId === next.agencyId && visibility.requests) {
+        if (saved.attempt.acknowledged) submission = { status: 'sent', recovered: true };
+        else if (resolvePortalRequestCategoryState(visibility).enabledCategories.includes(saved.attempt.payload.category)) {
+          pending = saved.attempt;
+          submission = { status: 'uncertain' };
+        }
+      }
+
+      state = { ...empty(), claimId, submission, language: language === 'en' ? 'en' : 'es',
         draft: { category: resolvePortalRequestCategoryState(visibility).selectedCategory, title: '', body: '' },
         welcome: { status: visibility.progress ? 'idle' : 'hidden' }, requests: { status: visibility.requests ? 'idle' : 'hidden' }, appointments: { status: visibility.appointments ? 'idle' : 'hidden' } }; emit();
       await Promise.all(['welcome', 'requests', 'appointments'].map(kind => load(kind)));
@@ -86,7 +121,7 @@ export function createPortalPublicClaimWorkspace({ reader, origin = globalThis.l
       await load('welcome');
     },
     updateDraft(input) {
-      if (!scope || !current(generation, scope) || ['sending', 'uncertain'].includes(state.submission.status)) return;
+      if (!scope || !current(generation, scope) || state.submission.recovered || ['sending', 'uncertain'].includes(state.submission.status)) return;
       const { category, title, body } = input;
       if (typeof title !== 'string' || title.length > 160 || typeof body !== 'string' || body.length > 3000 || !resolvePortalRequestCategoryState(scope.visibility).enabledCategories.includes(category)) return;
       state = { ...state, draft: { category, title, body } };

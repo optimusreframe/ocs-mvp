@@ -13,10 +13,37 @@ import {hasPendingStaffMortgageMutation} from './staff-mortgage-context.js';
 import {relationshipRestorePending} from './staff-relationship-restore-state.js';
 const flags={staffClaimsCanWrite:'claims.write',staffClaimsCanReopen:'claims.reopen',staffClientCanRead:'clients.read',staffClientCanWrite:'clients.write',staffDocumentsRead:'documents.read',staffDocumentsWrite:'documents.write',staffDocumentsExtract:'documents.extract',staffDocumentsReviewExtraction:'documents.review_extraction',staffNotesRead:'notes.read',staffNotesWrite:'notes.write',staffCanAssign:'claims.assign',staffCanReadActivity:'activity.read',staffCanReadWorkflow:'claims.read',staffTasksRead:'tasks.read',staffTasksWrite:'tasks.write',staffTasksReopen:'tasks.reopen',staffCalendarRead:'calendar.read',staffCalendarWrite:'calendar.write'};
 export function captureStaffReadIdentity(context) {
-  const auth=context.staffAuthSession.snapshot,selected=auth.selectedAgency;
+  return captureIdentity(context, false);
+}
+// The legacy portfolio loader has one explicit exception: a verified agency
+// profile publication replaces its immutable snapshot without changing the
+// membership identity. No other reader inherits that continuity.
+export function captureStaffPortfolioReadIdentity(context) {
+  return captureIdentity(context, true);
+}
+function captureIdentity(context, allowProfilePublication) {
+  const session=context.staffAuthSession,auth=session.snapshot,selected=auth.selectedAgency;
   const agencyId=selected?.agencyId,actorId=selected?.membershipId,role=selected?.role??selected?.roleLabel,mode=auth.mode;
   if(mode!=='workspace-unavailable'||!agencyId||!actorId||!role)return null;
-  return{auth,agencyId,actorId,role,mode,current:()=>context.staffAuthSession.snapshot===auth&&auth.mode===mode&&auth.selectedAgency?.agencyId===agencyId&&auth.selectedAgency?.membershipId===actorId&&(auth.selectedAgency?.role??auth.selectedAgency?.roleLabel)===role};
+  if(typeof session.isCurrentIdentitySnapshot==='function'&&!session.isCurrentIdentitySnapshot(auth))return null;
+  const sharesIdentity=typeof session.sharesCurrentIdentitySnapshot==='function'
+    ? session.sharesCurrentIdentitySnapshot.bind(session)
+    : (left,right)=>left===right;
+  return {
+    auth, agencyId, actorId, role, mode,
+    current: () => {
+      if (context.staffAuthSession !== session) return false;
+      const latest = session.snapshot;
+      const latestSelected = latest?.selectedAgency;
+      const snapshotCurrent = latest===auth || allowProfilePublication&&sharesIdentity(auth,latest);
+      const identityCurrent=typeof session.isCurrentIdentitySnapshot!=='function'||session.isCurrentIdentitySnapshot(latest);
+      return snapshotCurrent && identityCurrent && latest?.mode === mode
+        && latestSelected === selected
+        && latestSelected?.agencyId === agencyId
+        && latestSelected?.membershipId === actorId
+        && (latestSelected?.role ?? latestSelected?.roleLabel) === role;
+    },
+  };
 }
 export function hasPendingStaffClaimWork(context,{ignoreCustomValues=false,ignoreTemplateArtifacts=false,ignoreDocumentCreation=false,ignoreFamilyReview=false}={}){return context.staffAuthGate?._claimMitigationDocuments?.blocked()||(!ignoreFamilyReview&&context.staffClaimDocumentPanel?.familyReviewBlocked)|| (!ignoreDocumentCreation&&context.staffClaimDocumentPanel?.metadataBlocked)||staffClaimCommandPending(context)||(!ignoreTemplateArtifacts&&context.staffClaimDocumentPanel?.artifactBlocked)||(!ignoreCustomValues&&staffClaimCustomValuesPending(context))|| staffTaskMutationPending(context)||context.staffClaimsSaving||context.staffClaimEditAttempt||context.staffClientSaving||context.staffClientUpdateAttempt||context.staffWorkflowMutation||context.staffClaimMutationRetry||staffNotesMutationPending(context)||hasPendingStaffMortgageMutation(context.staffMortgageRecords)||relationshipRestorePending(context)}
 function disable(context){for(const key of Object.keys(flags))context[key]=false;context.staffCapabilitiesVerified=false;context.clearStaffNotes();context.staffClaimDocumentPanel?.dispose?.();context.staffClaimDocumentPanel=null;context.staffClaimDocumentPanelLoading=false;}

@@ -37,3 +37,7 @@ body.ocs-public-portal{background:var(--canvas);color:var(--ink);font-size:16px;
 
 .ocs-portal-root .ocs-portal-brand-row{display:flex;align-items:center;gap:.75rem;min-width:0}
 .ocs-portal-root .ocs-portal-agency-logo{height:2rem;width:auto;max-width:8rem;object-fit:contain}
+.ocs-portal-root .ocs-portal-brand-identity{flex:1 1 auto}
+.ocs-portal-root .ocs-portal-language-control{flex:0 0 8rem;min-width:8rem}
+.ocs-portal-root .ocs-portal-language-control select{box-sizing:border-box;min-width:100%;width:100%}
+@media(max-width:480px){.ocs-portal-root .ocs-portal-header{align-items:flex-start;flex-wrap:wrap}.ocs-portal-root .ocs-portal-brand-identity{flex:1 1 100%}.ocs-portal-root .ocs-portal-language-control{flex:0 0 9rem;min-width:9rem;margin-left:auto}}

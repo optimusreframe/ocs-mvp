@@ -1,3 +1,4 @@
+import { staffMembershipFetch } from './staff-membership-fetch.js';
 import { localApiErrorMessage } from './local-api-error-message.js';
 import { fetchWithTimeout } from './fetch-with-timeout.js';
 
@@ -113,18 +114,36 @@ export function createStaffAuthSession({
   if (typeof fetchImpl !== 'function' || !storage || !location) throw new TypeError('A fetch function, session storage, and location are required.');
   if (!Number.isInteger(authRequestTimeoutMs) || authRequestTimeoutMs < 1 || authRequestTimeoutMs > 120000) throw new TypeError('The auth request timeout must be between 1 and 120000 milliseconds.');
   let snapshot = Object.freeze({ mode: 'pending', agencies: Object.freeze([]), selectedAgency: null, agencyProfile: null, error: '' });
+  const snapshotIdentities = new WeakMap();
+  let identityToken = Object.freeze({});
+  snapshotIdentities.set(snapshot, identityToken);
   let operationGeneration = 0;
   let profileGeneration = 0;
   let logoutPending = false;
 
-  function publish(mode, agencies = [], selectedAgency = null, error = '', agencyProfile = null) {
+  function publish(mode, agencies = [], selectedAgency = null, error = '', agencyProfile = null, { preserveIdentity = false } = {}) {
+    if (preserveIdentity) {
+      if (!isCurrentIdentitySnapshot(snapshot)) throw new Error('Cannot preserve a retired Staff identity.');
+    } else identityToken = Object.freeze({});
     snapshot = Object.freeze({ mode, agencies: Object.freeze([...agencies]), selectedAgency, agencyProfile, error });
+    snapshotIdentities.set(snapshot, identityToken);
     return snapshot;
+  }
+
+  function sharesCurrentIdentitySnapshot(left, right) {
+    const identity = snapshotIdentities.get(left);
+    return Boolean(!logoutPending && identity && identity === identityToken && snapshotIdentities.get(right) === identity);
+  }
+
+  function isCurrentIdentitySnapshot(value) {
+    const identity = snapshotIdentities.get(value);
+    return Boolean(!logoutPending && identity && identity === identityToken);
   }
 
   async function inspect() {
     if (logoutPending) return snapshot;
     const generation = ++operationGeneration;
+    identityToken = Object.freeze({});
     const isCurrent = () => generation === operationGeneration;
     let sessionResponse;
     try {
@@ -301,7 +320,7 @@ export function createStaffAuthSession({
   }
 
   function profileOwnerCurrent(expectedAgency, isCurrent) {
-    try { return !logoutPending && snapshot.mode === 'workspace-unavailable' && expectedAgency === snapshot.selectedAgency && Boolean(expectedAgency) && typeof isCurrent === 'function' && isCurrent() === true; }
+    try { return !logoutPending && isCurrentIdentitySnapshot(snapshot) && snapshot.mode === 'workspace-unavailable' && expectedAgency === snapshot.selectedAgency && Boolean(expectedAgency) && typeof isCurrent === 'function' && isCurrent() === true; }
     catch { return false; }
   }
 
@@ -317,14 +336,14 @@ export function createStaffAuthSession({
       profileGeneration++; return true;
     }
     profileGeneration++;
-    publish(snapshot.mode, snapshot.agencies, snapshot.selectedAgency, '', profile);
+    publish(snapshot.mode, snapshot.agencies, snapshot.selectedAgency, '', profile, { preserveIdentity: true });
     return true;
   }
 
   function clearSelectedAgencyProfile(expectedAgency, isCurrent) {
     if (!profileOwnerCurrent(expectedAgency, isCurrent)) return false;
     profileGeneration++;
-    if (snapshot.agencyProfile) publish(snapshot.mode, snapshot.agencies, snapshot.selectedAgency, '', null);
+    if (snapshot.agencyProfile) publish(snapshot.mode, snapshot.agencies, snapshot.selectedAgency, '', null, { preserveIdentity: true });
     return true;
   }
 
@@ -345,15 +364,15 @@ export function createStaffAuthSession({
     const timeout = new Promise((_, reject) => { timeoutId = setTimeout(() => { controller.abort(); reject(new Error('Optional profile read timed out.')); }, authRequestTimeoutMs); });
     try {
       const read = async () => {
-        const { createStaffClaimsWorkspace } = await import('./staff-claims-workspace.js');
-        if (!current()) throw new Error('The optional profile context changed.');
-        const client = createStaffClaimsWorkspace({ agencyId: selectedAgency.agencyId, fetchImpl: (path, options) => {
-          if (!current()) throw new Error('The optional profile context changed.');
-          return fetchImpl(path, { ...options, signal: controller.signal });
-        } });
-        const permitted = async () => { const caps = await client.readCapabilitiesSnapshot(); if (!current()) throw new Error('The optional profile context changed.'); return caps.role === role && caps.capabilities.includes('clients.read'); };
+        const { readStaffCapabilitiesSnapshot } = await import('./staff-capabilities.js');
+        const scopedFetch = staffMembershipFetch(fetchImpl, membershipId);
+        const permitted = async () => {
+          if (!current()) return false;
+          const caps = await readStaffCapabilitiesSnapshot(scopedFetch, selectedAgency.agencyId, controller.signal);
+          return current() && caps.role === role && caps.capabilities.includes('clients.read');
+        };
         if (!await permitted()) return unavailable();
-        const response = await fetchImpl('/v1/agency', { method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: actorHeaders(''), signal: controller.signal });
+        const response = await scopedFetch('/v1/agency', { method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: actorHeaders(''), signal: controller.signal });
         if (!current()) throw new Error('The optional profile context changed.');
         if (response.status === 401) throw Object.assign(new Error('Staff session expired.'), { status: 401 });
         if (response.status === 403) return unavailable();
@@ -393,6 +412,8 @@ export function createStaffAuthSession({
     startLogin,
     logout,
     actorHeaders,
+    sharesCurrentIdentitySnapshot,
+    isCurrentIdentitySnapshot,
     get snapshot() { return snapshot; },
   });
 }

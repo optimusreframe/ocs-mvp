@@ -142,10 +142,25 @@ export async function openStaffPortalInbox(context,options={}){
 }
 
 export async function openStaffClientDirectory(context){
- const auth=context.staffAuthSession.snapshot,view=context.staffClaimsView,agencyId=auth.selectedAgency?.agencyId,membershipId=auth.selectedAgency?.membershipId,role=auth.selectedAgency?.role;
- const own=()=>context.staffAuthSession.snapshot===auth&&auth.mode==='workspace-unavailable'&&auth.selectedAgency?.agencyId===agencyId&&auth.selectedAgency?.membershipId===membershipId&&auth.selectedAgency?.role===role&&context.staffClaimsView===view;
- try{const client=await context.staffClaimsClientForSession();if(!own())return;const{createStaffClientDirectory}=await import('./staff-client-directory.js');if(!own())return;const{openStaffClientRelatedSource}=await import('./staff-client-related-source.js');if(!own())return;
-  context.staffClientDirectory?.dispose?.();context.staffClientDirectory=createStaffClientDirectory({client,role:auth.selectedAgency.role,getContext:()=>context.staffAuthSession.snapshot,onAuthError:async()=>{await context.staffAuthSession.inspect();context.renderStaffAuthGate()},onPendingChange:pending=>{if(context.staffAuthSession.snapshot!==auth||auth.selectedAgency?.agencyId!==agencyId||auth.selectedAgency?.membershipId!==membershipId||auth.selectedAgency?.role!==role||context.staffClaimsView!=='client-directory')return;const back=context.staffAuthGate?.querySelector('[data-client-directory-back]');if(back)back.disabled=pending},onOpenRelated:(reference,proof)=>openStaffClientRelatedSource(context,client,reference,proof,{openTask:(id,current)=>openStaffTaskInbox(context,{initialTaskId:id,isSourceCurrent:current})})});context.staffClaimsView='client-directory';context.renderStaffAuthGate();
+ const session=context.staffAuthSession,auth=session.snapshot,agency=auth.selectedAgency,view=context.staffClaimsView,agencyId=agency?.agencyId,membershipId=agency?.membershipId,role=agency?.role;
+ const sameIdentity=()=>{
+  try{
+   const liveSession=context.staffAuthSession,live=liveSession?.snapshot;
+   return liveSession===session&&auth.mode==='workspace-unavailable'
+    &&session.isCurrentIdentitySnapshot(auth)===true
+    &&session.sharesCurrentIdentitySnapshot(auth,live)===true
+    &&live.mode==='workspace-unavailable'&&live.selectedAgency===agency
+    &&agency?.agencyId===agencyId&&agency?.membershipId===membershipId&&agency?.role===role;
+  }catch{return false}
+ };
+ const own=()=>sameIdentity()&&context.staffClaimsView===view;
+ try{const{createStaffClientDirectory}=await import('./staff-client-directory.js');if(!own())return;const{openStaffClientRelatedSource}=await import('./staff-client-related-source.js');if(!own())return;
+  const binding=await context.staffClaimsClientBindingForSession(candidate=>{
+   if(!own()||candidate?.session!==session||candidate.owner?.current?.()!==true||candidate.snapshot!==session.snapshot)return false;
+   const mountedAuth=candidate.snapshot,client=candidate.client;
+   context.staffClientDirectory?.dispose?.();context.staffClientDirectory=createStaffClientDirectory({client,role:mountedAuth.selectedAgency.role,getContext:()=>session.snapshot,onAuthError:async()=>{await session.inspect();context.renderStaffAuthGate()},onPendingChange:pending=>{if(context.staffAuthSession!==session||session.snapshot!==mountedAuth||mountedAuth.selectedAgency!==agency||agency?.agencyId!==agencyId||agency?.membershipId!==membershipId||agency?.role!==role||context.staffClaimsView!=='client-directory')return;const back=context.staffAuthGate?.querySelector('[data-client-directory-back]');if(back)back.disabled=pending},onOpenRelated:(reference,proof)=>openStaffClientRelatedSource(context,client,reference,proof,{openTask:(id,current)=>openStaffTaskInbox(context,{initialTaskId:id,isSourceCurrent:current})})});context.staffClaimsView='client-directory';context.renderStaffAuthGate();return true;
+  });
+  if(!binding)return;
  }catch{if(own()){context.staffClaimsError='No se pudo abrir la cartera de clientes.';context.renderStaffAuthGate()}}
 }
 
@@ -322,7 +337,12 @@ export function renderStaffAuthGateView(context){
   const finishImportDraftFocus=context.staffAuthGate?._importDraft?.beginRender?.()??(()=>false);
   if(context.staffAuthGate?._importPreview&&(context.staffClaimsView!=='import-preview'||!context.staffAuthGate._importPreview.current())){context.staffAuthGate._importPreview.dispose();context.staffAuthGate._importPreview=null;}
   const finishImportPreviewFocus=context.staffAuthGate?._importPreview?.beginRender?.()??(()=>false);
-  if(context.staffAuthGate?._importCenter&&(context.staffClaimsView!=='import-center'||!context.staffAuthGate._importCenter.current())){context.staffAuthGate._importCenter.dispose();context.staffAuthGate._importCenter=null;}
+  const importCenter=context.staffAuthGate?._importCenter;
+  if(importCenter&&(context.staffClaimsView!=='import-center'||!importCenter.current())){
+    importCenter.dispose();
+    context.staffAuthGate._importCenter=null;
+    if(context.staffClaimsView==='import-center')context.staffClaimsView='home';
+  }
   const finishImportCenterFocus=context.staffAuthGate?._importCenter?.beginRender?.()??(()=>false);
   if(context.staffAuthGate?._financeMirror&&(context.staffClaimsView!=='finance-mirror'||!context.staffAuthGate._financeMirror.current())){context.staffAuthGate._financeMirror.dispose();context.staffAuthGate._financeMirror=null;}
   const finishFinanceMirrorFocus=context.staffAuthGate?._financeMirror?.beginRender?.()??(()=>false);

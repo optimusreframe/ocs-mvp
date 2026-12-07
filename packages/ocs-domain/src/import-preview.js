@@ -9,8 +9,11 @@ function normalizeText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function normalizeClaimNumber(value) {
-  return normalizeText(value).toLocaleUpperCase('en-US').replace(/[^A-Z0-9]/g, '');
+export function normalizeClaimNumber(value) {
+  const number=normalizeText(value);
+  // Migration 044 filters to ASCII before folding case. A present number
+  // containing only symbols still occupies the empty key in the tenant index.
+  return number ? number.replace(/[^A-Za-z0-9]/g,'').toUpperCase() : null;
 }
 
 function validDate(value) {
@@ -102,7 +105,7 @@ export function previewClaimImport({ rows, mapping, existingClaims = [], customF
   for (const claim of existingClaims) {
     if (!claim || typeof claim !== 'object') continue;
     const key = normalizeClaimNumber(claim.claimNumber);
-    if (key) existingByClaimNumber.set(key, String(claim.reference || 'Claim existente · demo'));
+    if (key !== null) existingByClaimNumber.set(key, String(claim.reference || 'Claim existente · demo'));
   }
 
   const mapped = rows.map((raw, index) => {
@@ -131,8 +134,8 @@ export function previewClaimImport({ rows, mapping, existingClaims = [], customF
     if(sourceLossType&&!values.lossType)issues.push('Tipo de pérdida incompatible con el catálogo de OCS.');
     if(values.propertyRegion&&!/^[A-Z]{2}$/.test(values.propertyRegion))issues.push('Región de la propiedad inválida; usa el código de dos letras.');
     const normalizedNumber = normalizeClaimNumber(values.claimNumber);
-    const existingReference = normalizedNumber ? existingByClaimNumber.get(normalizedNumber) : null;
-    if (normalizedNumber) {
+    const existingReference = existingByClaimNumber.get(normalizedNumber);
+    if (normalizedNumber !== null) {
       const indexes = sourceClaimNumbers.get(normalizedNumber) || [];
       indexes.push(index);sourceClaimNumbers.set(normalizedNumber,indexes);
     }

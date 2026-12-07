@@ -28,7 +28,7 @@ export { applyPolicyExtractionDraft, createPolicyExtractionDraft, reviewPolicyEx
 export { createSyntheticPolicyPdf, SYNTHETIC_POLICY_SAMPLE } from './synthetic-policy.js';
 export { cancelPolicyExtractionJob, completePolicyExtractionJob, failPolicyExtractionJob, leasePolicyExtractionJob, validatePolicyExtractionJob } from './policy-extraction-jobs.js';
 export { cancelClaimExportJob, completeClaimExportJob, createClaimExportJob, failClaimExportJob, leaseClaimExportJob, normalizeClaimExportFilters, validateClaimExportJob } from './claim-export-jobs.js';
-export { claimImportFields, previewClaimImport } from './import-preview.js';
+export { claimImportFields, normalizeClaimNumber, previewClaimImport } from './import-preview.js';
 export { canWriteMortgageSensitiveDocument, mortgageVisibilityAllows } from './mortgage-access.js';
 export { CLAIM_IMPORT_CSV_MAX_BYTES, CLAIM_IMPORT_CSV_MAX_COLUMNS, CLAIM_IMPORT_CSV_MAX_ROWS, parseClaimImportCsv, projectClaimImportCsvRows } from './import-csv.js';
 export { classifyImportRevision, createSyntheticImportPageReview, resolveSyntheticImportPageReview } from './import-revisions.js';

@@ -6,6 +6,29 @@ test('Calendar binds session agency membership and role before/after lazy reads 
 for(const cap of['calendar.read','tasks.read'])test('Calendar independently reads only '+cap+' lanes and keeps unknown distinct from denied',async()=>{
  const h=calendarSetup({caps:[cap]}),c=h.create();await c.verify();assert.equal(c.view().lanes.events.allowed,cap==='calendar.read');assert.equal(c.view().lanes.tasks.allowed,cap==='tasks.read');assert.equal(h.calls.some(x=>x[0]==='tasks'),cap==='tasks.read');assert.equal(h.calls.some(x=>x[0]==='events'),cap==='calendar.read');
 });
+test('Calendar opens an exact event by ID, selects its agency-local day and fences stale open after operator navigation',async()=>{
+ const h=calendarSetup({caps:['calendar.read']}),c=h.create(),claimId='c1111111-1111-4111-8111-111111111111',event=calendarEvent({claimId,startsAt:'2026-12-01T18:00:00Z',endsAt:'2026-12-01T19:00:00Z'});h.hooks.event=async id=>{assert.equal(id,calId);return event};await c.verify();const loading=calDeferred();h.hooks.events=async query=>query.from==='2026-12-01'?loading.promise:{items:[calendarEvent({startsAt:query.from+'T12:00:00Z',endsAt:query.from+'T13:00:00Z'})],nextCursor:null};const opened=c.openExact(calId,claimId);await calWait(()=>h.calls.some(x=>x[0]==='events'&&x[1].from==='2026-12-01'));assert.equal(await c.date('2026-11-10','day'),true);loading.resolve({items:[event],nextCursor:null});assert.equal(await opened,false);assert.equal(c.view().range.from,'2026-11-10');assert.equal(c.view().detail,null);
+ h.hooks.events=async()=>({items:[event],nextCursor:null});assert.equal(await c.openExact(calId,'d1111111-1111-4111-8111-111111111111'),false);assert.equal(c.view().detail,null);assert.equal(c.view().detailError,'changed');c.dispose();
+});
+test('Calendar exact event handoff aligns layout and period to day and yields to a later manual layout',async()=>{
+ const claimId='c1111111-1111-4111-8111-111111111111',event=calendarEvent({claimId,startsAt:'2026-10-31T15:00:00Z',endsAt:'2026-10-31T16:00:00Z'});
+ const h=calendarSetup({caps:['calendar.read']}),c=h.create();h.hooks.event=async()=>event;h.hooks.events=async()=>({items:[event],nextCursor:null});
+ await c.verify();assert.equal(await c.openExact(calId,claimId),true);
+ assert.equal(c.view().layout,'day');assert.equal(c.view().period,'day');
+ assert.deepEqual(c.view().range,{from:'2026-10-31',to:'2026-11-01'});assert.equal(c.view().detail.record.id,calId);
+ c.dispose();
+
+ const next=calendarSetup({caps:['calendar.read']}),controller=next.create(),held=calDeferred();
+ next.hooks.event=async()=>event;next.hooks.events=async query=>query.from==='2026-10-31'?held.promise:{items:[event],nextCursor:null};
+ await controller.verify();const opening=controller.openExact(calId,claimId);
+ await calWait(()=>next.calls.some(call=>call[0]==='events'&&call[1].from==='2026-10-31'));
+ assert.equal(controller.view().layout,'day');assert.equal(controller.view().period,'day');
+ assert.equal(await controller.layout('week'),true);assert.equal(controller.view().layout,'week');assert.equal(controller.view().period,'week');
+ const selectedRange=controller.view().range;assert.notEqual(selectedRange.from,'2026-10-31');
+ held.resolve({items:[event],nextCursor:null});assert.equal(await opening,false);
+ assert.equal(controller.view().layout,'week');assert.equal(controller.view().period,'week');assert.equal(controller.view().detail,null);
+ controller.dispose();
+});
 test('Calendar matches civil context before/after page and rejects same-zone ABA revision before adoption',async()=>{
  const h=calendarSetup({caps:['calendar.read']}),c=h.create();await c.verify();h.hooks.events=async()=>{h.civil={...h.civil,settingsVersion:3};return{items:[calendarEvent()],nextCursor:null}};await c.load('events');assert.equal(c.view().message,'zoneChanged');assert.equal(c.view().verified,false);assert.equal(c.view().lanes.events.page,null);assert.equal(c.view().lanes.reminders.page,null);
 });

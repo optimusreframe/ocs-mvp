@@ -12,19 +12,27 @@ test('historical role inventory covers every literal declaration with exact immu
     for(const match of source.matchAll(/CREATE\s+ROLE\s+([a-z_][a-z0-9_]*)\b([^;]*);/gi))observed.push({role:match[1],migration:file,checksum:createHash('sha256').update(source).digest('hex'),login:/\bLOGIN\b/.test(match[2]),bypassRls:/\bBYPASSRLS\b/.test(match[2])});
   }
   assert.deepEqual(catalog.map(({runnerRecipe,...item})=>item),observed);
-  assert.equal(catalog.length,19);assert.equal(catalog.filter(x=>x.login).length,1);assert.equal(catalog.filter(x=>x.runnerRecipe).length,19);
+  assert.equal(catalog.length,21);
+  assert.deepEqual(catalog.filter(x=>x.login).map(x=>x.role),['ocs_scanner']);
+  assert.ok(catalog.every(x=>x.runnerRecipe));
   assert.ok(Object.isFrozen(catalog)&&catalog.every(Object.isFrozen));
 });
 
 test('fresh metadata review is closed, frozen, read-only, and never grants compatibility or production authority', async () => {
   const report=await inspectHistoricalMigrationRoles({pool:admin});
-  assert.equal(report.status,'review_required');assert.equal(report.roles.length,19);
+  assert.equal(report.status,'review_required');assert.deepEqual(report.roles.map(item=>item.role),catalog.map(item=>item.role));
   assert.equal(report.authorityGranted,false);assert.equal(report.productionEvidence,false);
   assert.ok(Object.isFrozen(report)&&Object.isFrozen(report.roles)&&report.roles.every(Object.isFrozen));
   assert.ok(report.roles.every(x=>x.present&&x.migrationState==='matches_pinned_source'));
   assert.equal(report.roles.find(x=>x.role==='ocs_template_binding_transition').markerState,'matches_runner_recipe');
   assert.equal(report.roles.find(x=>x.role==='ocs_scanner').markerState,'matches_runner_recipe');
-  assert.equal(report.roles.filter(x=>x.markerState==='matches_runner_recipe').length,19);
+  assert.ok(report.roles.every(item=>item.markerState==='matches_runner_recipe'));
+  for(const name of ['ocs_agency_logo_intent_transition','ocs_agency_logo_public_reader']){
+    const item=report.roles.find(role=>role.role===name);
+    assert.equal(item.attributes.login,false);
+    assert.equal(item.attributes.bypassRls,false);
+    assert.deepEqual(item.attributeReview,[]);
+  }
   assert.ok(report.roles.find(x=>x.role==='ocs_template_binding_transition').currentPublicSchema.ownedFunctions>0);
   assert.deepEqual(Object.keys(report).sort(),['status','readOnly','metadataOnly','roles','authorityGranted','productionEvidence'].sort());
   const wire=JSON.stringify(report);assert.ok(!/rolpassword|storage_key|setconfig|SCRAM|COMMENT ON|databaseName/.test(wire));

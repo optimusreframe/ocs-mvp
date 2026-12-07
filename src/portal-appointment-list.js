@@ -12,6 +12,13 @@ export function formatPortalAppointmentRange(appointment, language = 'es') {
   const end = Date.parse(appointment?.endsAt);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return language === 'en' ? 'Time unavailable' : 'Horario no disponible';
   const locale = language === 'en' ? 'en-US' : 'es-US';
-  const formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  const formatter = new Intl.DateTimeFormat(locale, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'longOffset',
+  });
   return `${formatter.format(start)} – ${formatter.format(end)}`;
 }

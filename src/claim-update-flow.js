@@ -9,27 +9,31 @@ export function createClaimUpdateFlow(options){
  return Object.freeze({journal,pending:journal.pending,
   async write(client,command,key,isCurrent=current){
    const scope=journal.scope(),active=()=>!scope.error&&scope.current()&&current()&&isCurrent();
-   if(busy||peerPending()||!active()||!lease.acquire(active))throw unavailable();
-   busy=true;let acknowledged=false;
+   if(busy||peerPending()||!active()||!lease.acquire(active,{untilRelease:true}))throw unavailable();
+   busy=true;let acknowledged=false,firstSubmission=false;
    try{
     if(!Object.isFrozen(command)||!Object.isFrozen(command.fields))throw TypeError('A frozen Claim review is required.');
     const fixed=prepareClaimUpdate(command),digest=await claimUpdateDigest(fixed,active);
     if(!active()||peerPending())throw unavailable();
     // A reloaded controller cannot adopt the lost original review.
     if(marker){if(review!==command||!journal.matches(marker))throw unavailable()}
-    else{if(journal.pending())throw unavailable();marker=journal.retain({key,claimId:fixed.claimId,...input(fixed),digest});review=command}
+    else{if(journal.pending())throw unavailable();firstSubmission=true;marker=journal.retain({key,claimId:fixed.claimId,...input(fixed),digest});review=command}
     if(marker.key!==key||marker.digest!==digest)throw unavailable();check(marker);
     const own=()=>active()&&journal.matches(marker);
     const result=await client.update(fixed.claimId,fixed.version,fixed.fields,key);
     // Existing facade validates the writer result; retain correlation on stale callbacks.
     if(!own())throw unavailable();acknowledged=true;const completed=marker;marker=null;review=null;journal.retire(completed);return result;
-   }catch(e){if(acknowledged)throw Object.assign(Error('Claim update confirmed; pending storage could not be retired.'),{code:'CLAIM_UPDATE_COMMITTED_STORAGE',status:409});throw e}
+   }catch(e){
+    if(firstSubmission&&options.retireRejectedUpdate&&e.definitiveClaimUpdateRejection===true&&!acknowledged&&active()&&marker?.key===key&&journal.matches(marker)){
+      journal.retire(marker);marker=null;review=null;
+    }
+    if(acknowledged)throw Object.assign(Error('Claim update confirmed; pending storage could not be retired.'),{code:'CLAIM_UPDATE_COMMITTED_STORAGE',status:409});throw e}
    finally{busy=false;lease.release()}
   },
   async resolve(client,sdk,cancel=false,isCurrent=current){
    const saved=journal.read(),m=saved.marker;
    if(typeof cancel!=='boolean'||cancel&&(outcome!=='unknown'||!observed||!journal.matches(observed))){outcome='';observed=null;return false}
-   if(busy||saved.error||!m||!current()||!isCurrent()||!lease.acquire(()=>current()&&isCurrent()))return false;
+   if(busy||saved.error||!m||!current()||!isCurrent()||!lease.acquire(()=>current()&&isCurrent(),{untilRelease:true}))return false;
    busy=true;error='';denialStatus=0;outcome='';const own=()=>saved.current()&&current()&&isCurrent()&&journal.matches(m);
    try{
     const caps=await client.readCapabilitiesSnapshot();if(!own())throw unavailable();
@@ -45,6 +49,6 @@ export function createClaimUpdateFlow(options){
    finally{busy=false;lease.release()}
   },
   get state(){if(observed&&!journal.matches(observed)){outcome='';error='';denialStatus=0;observed=null}const s=journal.read();return{busy,outcome,error,denialStatus,storageError:Boolean(s.error),pending:Boolean(s.error||s.marker)}},
-  dispose(){alive=false;lease.release();marker=null;review=null;observed=null}
+  dispose(){alive=false;if(!busy)lease.release();marker=null;review=null;observed=null}
  });
 }

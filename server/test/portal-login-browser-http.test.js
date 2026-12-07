@@ -37,16 +37,37 @@ for(const [method,channel] of [['claim_zip','email'],['contact_zip_last_name','s
  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='127.0.0.1'||['data:','blob:'].includes(u.protocol))return route.continue();externalBlocked.push(u.origin);return route.abort()});
  await page.goto('http://127.0.0.1:'+gateway.address().port);await page.locator('[data-action="skip-onboarding"]').click();await page.locator('.app-boot-overlay').waitFor({state:'detached'});await page.locator('#roleSwitcher').selectOption('Customer');
  const gate=page.locator('#portal .portal-demo-login');await gate.waitFor({state:'visible'});await gate.locator('[data-portal-demo-login-method="'+method+'"]').click();
- if(method==='claim_zip')await gate.locator('[name="claimNumber"]').fill('OCS-26-01482');else{await gate.locator('[name="contact"]').fill('client-a@example.invalid');await gate.locator('[name="lastName"]').fill('DEMO')}
+ const syntheticClaimId='61111111-1111-4111-8111-111111111111';
+ const syntheticClaimNumber='Faß1';
+ if(method==='claim_zip'){
+  const setFixtureNumber=async value=>{
+   const changed=await admin.query('UPDATE claims SET claim_number=$3 WHERE agency_id=$1 AND id=$2 RETURNING claim_number',[agency,syntheticClaimId,value]);
+   assert.deepEqual(changed.rows,[{claim_number:value}]);
+  };
+  await setFixtureNumber('---');
+  await gate.locator('[name="claimNumber"]').fill('---');
+  await gate.locator('[name="zipCode"]').fill('32801');
+  const denied=page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/auth/portal/login/'+agency);
+  await gate.locator('[type="submit"]').click();
+  assert.equal((await denied).status(),401);
+  await gate.getByRole('alert').filter({hasText:'No encontramos esa combinación'}).waitFor();
+  assert.equal(await gate.locator('[name="deliveryChannel"]').count(),0);
+  assert.equal((await context.cookies()).some(cookie=>cookie.name.startsWith('__Host-ocs_portal_')),false);
+  await setFixtureNumber(syntheticClaimNumber);
+  await gate.locator('[name="claimNumber"]').fill(syntheticClaimNumber);
+ }else{await gate.locator('[name="contact"]').fill('client-a@example.invalid');await gate.locator('[name="lastName"]').fill('DEMO')}
  await gate.locator('[name="zipCode"]').fill('32801');await gate.locator('[type="submit"]').click();await gate.locator('[name="deliveryChannel"]').waitFor();
  assert.deepEqual(await gate.locator('[name="deliveryChannel"] option').evaluateAll(items=>items.map(x=>x.value)),['','email','sms']);assert.equal(await gate.locator('[name="deliveryChannel"]').inputValue(),'');assert.match(await gate.locator('[name="deliveryChannel"]').innerText(),/••/);
  const beforeChoice=events.filter(e=>e.method==='POST').length;await gate.locator('[type="submit"]').click();await gate.getByRole('alert').filter({hasText:'Elige uno de los canales verificados disponibles.'}).waitFor();assert.equal(events.filter(e=>e.method==='POST').length,beforeChoice);assert.equal(events.filter(e=>e.stepUpRequired).length,0);await gate.locator('[name="deliveryChannel"]').selectOption(channel);await gate.locator('[type="submit"]').click();await gate.locator('[name="verificationCode"]').waitFor();assert.match(code,/^\d{6}$/);
  const challenge=(await context.cookies()).find(c=>c.name==='__Host-ocs_portal_challenge');assert.ok(challenge?.httpOnly&&challenge.secure&&challenge.sameSite==='Strict');assert.equal((await context.cookies()).some(c=>c.name==='__Host-ocs_portal_session'),false);
  await gate.locator('[name="verificationCode"]').fill(String((Number(code)+1)%1000000).padStart(6,'0'));await gate.locator('[type="submit"]').click();await gate.getByRole('alert').filter({hasText:'No se pudo verificar el código.'}).waitFor();assert.equal((await context.cookies()).some(c=>c.name==='__Host-ocs_portal_session'),false);
- const claimsResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/portal/claims'&&r.status()===200);await gate.locator('[name="verificationCode"]').fill(code);code=null;await gate.locator('[type="submit"]').click();await gate.waitFor({state:'detached'});await(await claimsResponse).finished();
+ const claimsResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/portal/claims'&&r.status()===200);await gate.locator('[name="verificationCode"]').fill(code);code=null;await gate.locator('[type="submit"]').click();await gate.waitFor({state:'detached'});const listedClaims=await claimsResponse;await listedClaims.finished();
+ if(method==='claim_zip')assert.ok((await listedClaims.json()).items.some(item=>item.id===syntheticClaimId && item.claimNumber===syntheticClaimNumber));
  const session=(await context.cookies()).find(c=>c.name==='__Host-ocs_portal_session');assert.ok(session?.httpOnly&&session.secure&&session.sameSite==='Strict');assert.equal((await context.cookies()).some(c=>c.name==='__Host-ocs_portal_challenge'),false);
  await page.reload();await page.locator('#portal [data-demo-portal-logout]').filter({visible:true}).first().waitFor();assert.ok(events.some(e=>e.path==='/v1/auth/portal/session'&&e.status===200));
  const logoutResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/auth/portal/logout'&&r.status()===204);await page.locator('#portal [data-demo-portal-logout]').filter({visible:true}).first().click();await(await logoutResponse).finished();await gate.locator('input').first().waitFor({state:'visible'});assert.equal((await context.cookies()).some(c=>c.name.startsWith('__Host-ocs_portal_')),false);assert.ok(events.some(e=>e.path==='/v1/auth/portal/logout'&&e.status===204));
- assert.deepEqual(errors,[]);assert.deepEqual(externalBlocked,[]);for(const p of ['/','/src/bootstrap.js','/src/full-demo.js'])assert.ok(modules.includes(p));assert.equal(events.filter(e=>e.stepUpRequired).length,1);assert.equal(events.find(e=>e.stepUpRequired).deliveryChannel,channel);assert.ok(events.filter(e=>e.path.startsWith('/v1/auth/portal/login/')).every(e=>e.synthetic===true&&e.externalServices===false));
+ assert.deepEqual(errors,[]);assert.deepEqual(externalBlocked,[]);for(const p of ['/','/src/bootstrap.js','/src/full-demo.js'])assert.ok(modules.includes(p));assert.equal(events.filter(e=>e.stepUpRequired).length,1);assert.equal(events.find(e=>e.stepUpRequired).deliveryChannel,channel);const logins=events.filter(e=>e.path.startsWith('/v1/auth/portal/login/'));
+ assert.deepEqual(logins.map(e=>e.status),method==='claim_zip'?[401,200,200]:[200,200]);
+ assert.ok(logins.filter(e=>e.status===200).every(e=>e.synthetic===true&&e.externalServices===false));
  await page.screenshot({path:path.join(evidence,method+'-signed-out.png'),fullPage:true});await writeFile(path.join(evidence,method+'-facts.json'),JSON.stringify({actualChrome:true,actualIndexBootstrapFullDemo:true,actualApiPostgres:true,dedicatedSeedSnapshot:true,method,chosenChannel:channel,channelInitiallyUnselected:true,emptyChoiceCreatesNoChallenge:true,incorrectCodeDenied:true,realHttpOnlySecureCookies:true,sessionRestoredAfterReload:true,logoutClearedCookies:true,externalBlocked,errors,events,modules,synthetic:true,productionEvidence:false},null,2));
 });

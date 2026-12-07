@@ -1,3 +1,5 @@
+import {importReadFixture,syntheticImportRows} from './staff-import-center-api-fixture.js';
+import {seedClaimWizardSummaries} from './claimwizard-proposal-summary-fixture.js';
 import {createProductionApiFixture} from './production-database-pool-fixture.js';
 import {withReviewedAutomationFixtureWrites} from './automation-configuration-review-fixture.js';
 import { createTemplateSourceAssetRepository } from '../documents/template-source-assets.js';
@@ -118,9 +120,7 @@ const documentBlobRetentionWorkerPool = new Pool({ connectionString: process.env
 const buildTestApp=async(options={})=>withReviewedAutomationFixtureWrites(await buildApp({globalRateLimitMax:10000,...options}));
 const portalDeliveryEncryptionKeyRing={activeKeyId:'enc-bootstrap-test',keys:new Map([['enc-bootstrap-test',Buffer.alloc(32,91)],['enc-bootstrap-retained',Buffer.alloc(32,90)]])};
 const retainedPortalFixtureKeys=new Map();
-const app = await buildTestApp({ pool, documentRoot:process.env.OCS_LOCAL_DOCUMENT_ROOT,portalDeliveryEncryptionKeyRing });
-const portalApp = await buildTestApp({ pool, documentRoot:process.env.OCS_LOCAL_DOCUMENT_ROOT, resolvePortalIdentity:(request)=>request.headers['x-ocs-test-portal']==='policyholder-a'?{id:'82111111-1111-4111-8111-111111111111',agencyId:'11111111-1111-4111-8111-111111111111',policyholderId:'22111111-1111-4111-8111-111111111111'}:null });
-const mitigationApp = await buildTestApp({ pool, documentRoot:process.env.OCS_LOCAL_DOCUMENT_ROOT, resolveMitigationIdentity:(request)=>request.headers['x-ocs-test-mitigation']==='partner-a'?{id:'83111111-1111-4111-8111-111111111111',agencyId:'11111111-1111-4111-8111-111111111111',partnerId:'a3111111-1111-4111-8111-111111111111'}:null });
+let app, portalApp, mitigationApp;
 const A = { 'x-ocs-demo-actor': 'admin-a' };
 const B = { 'x-ocs-demo-actor': 'adjuster-b' };
 const withKey=(headers,key=randomUUID())=>({...headers,'idempotency-key':key});
@@ -253,9 +253,6 @@ const observeAppResponses=(targetApp,appLabel)=>{
   return response;
 };
 };
-observeAppResponses(app,'agency');
-observeAppResponses(portalApp,'portal');
-observeAppResponses(mitigationApp,'mitigation');
 async function setSyntheticDocumentScanFixture({agencyId,documentId,status}){
   const updated=await fixturePool.query("UPDATE documents SET byte_size=1,storage_key='test-fixtures/synthetic-scan.pdf',content_sha256=repeat('a',64),status=$1,scan_status='clean',content_version=content_version+1 WHERE agency_id=$2 AND id=$3 AND status IN ('metadata_only','archived','available_internal')",[status,agencyId,documentId]);
   assert.equal(updated.rowCount,1,'test-only administrative scan fixture found one synthetic document');
@@ -269,6 +266,13 @@ async function createAssistantScopedClaimFixture(suffix){
 }
 
 before(async () => {
+  // Register the whole umbrella synchronously before asynchronous app setup can run imported teardown hooks.
+  app = await buildTestApp({ pool, documentRoot:process.env.OCS_LOCAL_DOCUMENT_ROOT,portalDeliveryEncryptionKeyRing });
+  portalApp = await buildTestApp({ pool, documentRoot:process.env.OCS_LOCAL_DOCUMENT_ROOT, resolvePortalIdentity:(request)=>request.headers['x-ocs-test-portal']==='policyholder-a'?{id:'82111111-1111-4111-8111-111111111111',agencyId:'11111111-1111-4111-8111-111111111111',policyholderId:'22111111-1111-4111-8111-111111111111'}:null });
+  mitigationApp = await buildTestApp({ pool, documentRoot:process.env.OCS_LOCAL_DOCUMENT_ROOT, resolveMitigationIdentity:(request)=>request.headers['x-ocs-test-mitigation']==='partner-a'?{id:'83111111-1111-4111-8111-111111111111',agencyId:'11111111-1111-4111-8111-111111111111',partnerId:'a3111111-1111-4111-8111-111111111111'}:null });
+  observeAppResponses(app,'agency');
+  observeAppResponses(portalApp,'portal');
+  observeAppResponses(mitigationApp,'mitigation');
   const { rows } = await pool.query('SELECT current_user AS role, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user');
   assert.equal(rows[0]?.role, 'ocs_app');
   assert.equal(rows[0]?.rolsuper, false);
@@ -320,7 +324,7 @@ test('approval action catalog matches the PostgreSQL persistence constraint',asy
   assert.deepEqual([...databaseActionTypes].sort(),[...APPROVAL_ACTION_TYPES].sort(),'database and domain catalogs accept the same approval actions');
 });
 
-after(async () => { for(const key of retainedPortalFixtureKeys.values())key.fill(0);retainedPortalFixtureKeys.clear();await mitigationApp.close(); await portalApp.close(); await app.close(); await pool.end(); await fixturePool.end(); await observerPool.end(); await scannerPool.end(); await policyWorkerPool.end(); await automationScheduleWorkerPool.end(); await documentBlobRetentionWorkerPool.end(); });
+after(async () => { for(const key of retainedPortalFixtureKeys.values())key.fill(0);retainedPortalFixtureKeys.clear();await mitigationApp?.close(); await portalApp?.close(); await app?.close(); await pool.end(); await fixturePool.end(); await observerPool.end(); await scannerPool.end(); await policyWorkerPool.end(); await automationScheduleWorkerPool.end(); await documentBlobRetentionWorkerPool.end(); });
 
 test('shared configuration read endpoints exercise all minimal OpenAPI response schemas on the primary API app',async()=>{
  const actor=demoActors['admin-a'],records=[];
@@ -369,6 +373,8 @@ test('OpenAPI parses and gives each operation a unique ID', () => {
   assert.equal(openApi.paths['/import-center/preview'].post.operationId,'previewSyntheticImport');
   assert.equal(openApi.paths['/import-center/records'].get.operationId,'listImportedSourceRecords');
   assert.equal(openApi.paths['/import-center/provider-sync-proposals'].get.operationId,'listProviderSyncReviewProposals');
+  assert.equal(openApi.paths['/import-center/provider-sync-proposal-summaries'].get.operationId,'listProviderImportProposalSummaries');
+  assert.equal(openApi.paths['/import-center/claimwizard-export-absences'].get.operationId,'listClaimWizardExportAbsences');
   assert.equal(openApi.paths['/import-center/provider-sync-status'].get.operationId,'listProviderImportSourceStatuses');
   assert.equal(openApi.paths['/import-center/provider-sync-restart-requests'].post.operationId,'requestProviderSyncRestart');
   assert.equal(openApi.paths['/import-center/provider-sync-proposals/{proposalId}/preview'].post.operationId,'previewProviderImportProposal');
@@ -544,7 +550,7 @@ test('OpenAPI parses and gives each operation a unique ID', () => {
   const registered=[...appSource.matchAll(routePattern)].map(([,method,,route])=>`${method} ${route==='/healthz'?route:route.replace(/^\/v1/,'').replace(/:([A-Za-z][A-Za-z0-9_]*)/g,'{$1}')}`).sort();
   const documented=[];
   for(const [route,pathItem] of Object.entries(openApi.paths))for(const method of Object.keys(pathItem))if(['get','post','put','patch','delete'].includes(method))documented.push(`${method} ${route}`);
-  assert.equal(registered.length,556,'review the expected route count when adding or removing API routes');
+  assert.equal(registered.length,573,'review the expected route count when adding or removing API routes');
   assert.deepEqual(documented.sort(),registered,'OpenAPI must document every registered route exactly once and contain no unimplemented operation');
   const securityClassCounts={staffSessionCookie:0,policyholderPortalSession:0,mitigationPartnerSession:0,publicOrAuthFlow:0};
   for(const pathItem of Object.values(openApi.paths))for(const [method,operation] of Object.entries(pathItem))if(['get','post','put','patch','delete'].includes(method)){
@@ -555,7 +561,7 @@ test('OpenAPI parses and gives each operation a unique ID', () => {
     assert.ok(Object.hasOwn(securityClassCounts,scheme),`${method.toUpperCase()} operation uses an unreviewed identity boundary: ${scheme}`);
     securityClassCounts[scheme]++;
   }
-  assert.deepEqual(securityClassCounts,{staffSessionCookie:529,policyholderPortalSession:4,mitigationPartnerSession:9,publicOrAuthFlow:14},
+  assert.deepEqual(securityClassCounts,{staffSessionCookie:545,policyholderPortalSession:5,mitigationPartnerSession:9,publicOrAuthFlow:14},
     'review authentication-scope changes whenever the API route inventory changes');
   assert.deepEqual(
     openApi.paths['/claims/{claimId}/document-extraction-drafts/{draftId}/apply'].post.security ?? openApi.security,
@@ -5884,7 +5890,7 @@ test('OIDC login start is rate limited and synthetic transactions are removed af
   }
 });
 
-test('agency time zone is IANA-validated, admin-only, versioned, idempotent, and audited', async () => {
+test('agency time zone is IANA-validated, admin-only, versioned, idempotent, and audited', async t => {
   const initial=await app.inject({method:'GET',url:'/v1/agency',headers:A});assert.equal(initial.statusCode,200);assertOpenApiSchema('Agency',initial.json());const version=initial.json().settingsVersion;
   const invalid=await app.inject({method:'PATCH',url:'/v1/agency/time-zone',headers:{...withKey(A),'if-match':`"${version}"`},payload:{timeZone:'Mars/Olympus'}});assert.equal(invalid.statusCode,422);
   const key=randomUUID();const payload={timeZone:'America/Chicago'};const updateHeaders={...withKey(A,key),'if-match':`"${version}"`};const update=await app.inject({method:'PATCH',url:'/v1/agency/time-zone',headers:updateHeaders,payload});assert.equal(update.statusCode,200,update.body);assert.equal(update.json().timeZone,payload.timeZone);assert.equal(update.json().settingsVersion,version+1);assertOpenApiSchema('Agency',update.json());
@@ -5977,7 +5983,7 @@ test('incoming email attachment policy stays local, disabled by default, admin-o
   const invalidStoredCategories={...categoryExtensions,photos:['.png']};await assert.rejects(fixturePool.query('UPDATE agency_email_attachment_policies SET category_extensions=$2::jsonb WHERE agency_id=$1',[agencyId,JSON.stringify(invalidStoredCategories)]),error=>error.code==='23514'&&error.constraint==='agency_email_attachment_policy_category_extensions_safe','the database rejects a category extension outside the global MIME/extension allowlist');
 });
 
-test('AI policy settings are tenant-scoped proposals with execution disabled, admin-only, versioned, idempotent, and audited', async () => {
+test('AI policy settings are tenant-scoped proposals with execution disabled, admin-only, versioned, idempotent, and audited', async t => {
   const route='/v1/agency/ai-policy';
   const initial=await app.inject({method:'GET',url:route,headers:A});assert.equal(initial.statusCode,200);assert.equal(initial.headers['cache-control'],'private, no-store');assert.equal(initial.json().version,0);assert.equal(initial.json().providerConnected,false);assert.equal(initial.json().executionEnabled,false);assert.equal(initial.json().externalServices,false);assertOpenApiSchema('AgencyAiPolicy',initial.json());
   const readDenied=await app.inject({method:'GET',url:route,headers:B});assert.equal(readDenied.statusCode,403);
@@ -6013,6 +6019,8 @@ test('AI policy settings are tenant-scoped proposals with execution disabled, ad
   const auditRows=(await fixturePool.query("SELECT event_type,changes FROM audit_events WHERE agency_id=$1 AND object_type='agency' AND object_id=$1 AND event_type='agency.ai_policy.updated'",[agencyId])).rows;assert.equal(auditRows.length,3);const changedFieldSets=auditRows.map(row=>[...(row.changes.changedFields??[])].sort());const basePolicyAuditFields=['alert75','alert90','capabilities','knowledge','model','monthlyBudget','provider'];assert.equal(changedFieldSets.filter(fields=>JSON.stringify(fields)===JSON.stringify(basePolicyAuditFields)).length,2,'the base settings update and restore preserve their respective versioned audit field sets');assert.equal(changedFieldSets.filter(fields=>JSON.stringify(fields)===JSON.stringify([...basePolicyAuditFields,'modelApproval'].sort())).length,1,'restoring a snapshot also records its modelApproval field');assert.ok(auditRows.every(row=>row.changes.executionEnabled===false));assert.equal(JSON.stringify(auditRows).includes('prompt'),false);
   const client=await pool.connect();try{await client.query('BEGIN');await client.query("SELECT set_config('ocs.agency_id',$1,true)",[demoActors['admin-a'].agencyId]);assert.equal((await client.query('SELECT count(*)::integer AS count FROM agency_ai_policies')).rows[0].count,1);await client.query("SELECT set_config('ocs.agency_id',$1,true)",[demoActors['adjuster-b'].agencyId]);assert.equal((await client.query('SELECT count(*)::integer AS count FROM agency_ai_policies')).rows[0].count,0);await client.query('ROLLBACK')}catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
   const boundary=(await fixturePool.query(`SELECT c.relrowsecurity AS rls,c.relforcerowsecurity AS forced_rls,has_table_privilege('ocs_app','agency_ai_policy_history','SELECT') AS can_select,has_table_privilege('ocs_app','agency_ai_policy_history','INSERT') AS can_insert,has_table_privilege('ocs_app','agency_ai_policy_history','UPDATE') AS can_update,has_table_privilege('ocs_app','agency_ai_policy_history','DELETE') AS can_delete FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='agency_ai_policy_history'`)).rows[0];assert.deepEqual(boundary,{rls:true,forced_rls:true,can_select:true,can_insert:false,can_update:false,can_delete:false});
+  // Exercise the review within the rate card's historical eligibility window.
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-04T12:00:00.000Z')});
   const approvalRoute='/v1/agency/ai-policy';
   const decisionBody=(modelApprovalAction)=>({...settings,modelApprovalAction});
   const deniedModelProposal=await app.inject({method:'PATCH',url:approvalRoute,headers:{...withKey({'x-ocs-demo-actor':'adjuster-a'},randomUUID()),'if-match':'"5"'},payload:decisionBody({action:'propose',provider:'anthropic',model:'claude-haiku-5-5'})});assert.equal(deniedModelProposal.statusCode,403);
@@ -8237,7 +8245,7 @@ test('agency Admin manages versioned provider field mappings under tenant RLS an
 
 test('provider import review proposals persist under worker RLS and are exposed only through the authorized, projected staff route', async () => {
   const agencyA=demoActors['admin-a'].agencyId,agencyB=demoActors['adjuster-b'].agencyId;
-  const source='Airtable',workerRuntimeId=randomUUID(),pageKey=createHash('sha256').update(randomUUID()).digest('hex');
+  const source='ClaimWizard',workerRuntimeId=randomUUID(),pageKey=createHash('sha256').update(randomUUID()).digest('hex');
   const keyRing={activeKeyId:'provider-review-test-v1',keys:new Map([['provider-review-test-v1',randomBytes(32)]])};
   const cursorEnvelope=encryptProviderCursor('provider-review-cursor',{agencyId:agencyA,source,keyRing});
   await fixturePool.query('DELETE FROM provider_import_source_status WHERE agency_id=$1 AND source=$2',[agencyA,source]);
@@ -8275,6 +8283,34 @@ test('provider import review proposals persist under worker RLS and are exposed 
   try{
     const response=await app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals?source=${encodeURIComponent(source)}`,headers:A});
     assert.equal(response.statusCode,200,response.body);
+    const summaries=await app.inject({method:'GET',url:'/v1/import-center/provider-sync-proposal-summaries?source='+encodeURIComponent(source),headers:A});
+    assert.equal(summaries.statusCode,200,summaries.body);
+    assertOpenApiSchema('ProviderImportProposalSummaryPage',summaries.json());
+    const proposalId=summaries.json().items[0].id;
+    const intent=await app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${proposalId}/conversion-intent`,headers:withKey(A,randomUUID())});
+    assert.equal(intent.statusCode,200,intent.body);
+    assertOpenApiSchema('ProviderConversionIntent',intent.json());
+    assert.equal(intent.json().state,'unknown');
+    const historicalBatchId=randomUUID();
+    await fixturePool.query(`INSERT INTO import_batches(id,agency_id,source,source_mode,status,items,item_count,created_by)
+      SELECT $3,agency_id,source,'provider_sync_review','draft',items,item_count,$4
+      FROM provider_import_review_proposals WHERE agency_id=$1 AND id=$2`,[agencyA,proposalId,historicalBatchId,demoActors['admin-a'].id]);
+    try {
+      await fixturePool.query('INSERT INTO provider_import_review_conversions(agency_id,proposal_id,batch_id,created_by,request_hash) VALUES($1,$2,$3,$4,$5)',
+        [agencyA,proposalId,historicalBatchId,demoActors['admin-a'].id,randomBytes(32)]);
+      const historical=await app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${proposalId}/reconciliation?batchId=${historicalBatchId}`,headers:A});
+      assert.equal(historical.statusCode,200,historical.body);
+      assertOpenApiSchema('ProviderProposalReconciliation',historical.json());
+      assert.equal(historical.json().evidence,'counts_only');
+      assert.deepEqual(historical.json().rows,[]);
+    } finally {
+      await fixturePool.query('DELETE FROM provider_import_review_conversions WHERE agency_id=$1 AND batch_id=$2',[agencyA,historicalBatchId]);
+      await fixturePool.query('DELETE FROM import_batches WHERE agency_id=$1 AND id=$2',[agencyA,historicalBatchId]);
+    }
+
+    assert.equal(summaries.json().items.length,1);
+    assert.equal(summaries.json().items[0].id,response.json().items[0].id);
+    assert.equal(Object.hasOwn(summaries.json().items[0],'items'),false);
     assertOpenApiSchema('ProviderImportReviewProposalPage',response.json());
     assert.equal(response.headers['cache-control'],'private, no-store');
     assert.equal(response.json().items.length,1);
@@ -10479,6 +10515,9 @@ test('portal claims require a verified adapter identity and return only linked c
     const unchangedVisibility=await app.inject({method:'GET',url:visibilitySettingsUrl,headers:A});assert.equal(unchangedVisibility.statusCode,200);assert.equal(unchangedVisibility.json().version,0);assert.equal(unchangedVisibility.headers.etag,'"0"','denied/invalid writes preserve the policy version');
     const hiddenVisibility=await app.inject({method:'PUT',url:visibilitySettingsUrl,headers:{...A,'if-match':'"0"'},payload:{progress:false,documents:false,requests:false,appointments:false,support:false}});assert.equal(hiddenVisibility.statusCode,200,hiddenVisibility.body);assert.equal(hiddenVisibility.json().version,1);assert.equal(hiddenVisibility.headers.etag,'"1"');
     const portalVisibility=await portalApp.inject({method:'GET',url:'/v1/portal/visibility',headers:testIdentity});assert.equal(portalVisibility.statusCode,200,portalVisibility.body);assertOpenApiSchema('PortalVisibility',portalVisibility.json());assert.deepEqual(portalVisibility.json(),{progress:false,documents:false,requests:false,appointments:false,support:false,version:1,externalServices:false});
+    const exactClaimScope=await portalApp.inject({method:'GET',url:`/v1/portal/claims/${claimA}/scope`,headers:testIdentity});
+    assert.equal(exactClaimScope.statusCode,200);assert.deepEqual(exactClaimScope.json(),{claimId:claimA,visibilityVersion:hiddenVisibility.json().version});
+    assert.equal(exactClaimScope.headers['cache-control'],'private, no-store');
     const appointmentsHidden=await portalApp.inject({method:'GET',url:`/v1/portal/claims/${claimA}/appointments`,headers:testIdentity});assert.equal(appointmentsHidden.statusCode,404,'appointments visibility policy blocks the API projection, not only the frontend');
     const hiddenClaims=await portalApp.inject({method:'GET',url:'/v1/portal/claims?limit=50',headers:testIdentity});assert.equal(hiddenClaims.statusCode,200,hiddenClaims.body);assertOpenApiSchema('PortalClaimPage',hiddenClaims.json());assert.ok(hiddenClaims.json().items.every(item=>item.status===null&&item.lossType===null&&item.lossDate===null&&item.documents.length===0),'disabled progress fields and documents are removed from the server projection, not merely hidden in the browser');assert.equal(hiddenClaims.json().visibility.progress,false);const hiddenWelcome=await portalApp.inject({method:'GET',url:`/v1/portal/claims/${claimA}/welcome`,headers:testIdentity});assert.equal(hiddenWelcome.statusCode,404,'disabling progress hides approved Welcome content at the API boundary');
     const hiddenDownload=await portalApp.inject({method:'GET',url:`/v1/portal/claims/${claimA}/documents/${documentId}/content`,headers:testIdentity});assert.equal(hiddenDownload.statusCode,404,'disabling documents revokes portal downloads immediately');
@@ -12337,6 +12376,38 @@ test('inaccessible client and claim IDs have the same observable 404 shape as un
       app.inject({method:'POST',url:`/v1/import-center/provider-sync-proposals/${missingProviderProposalId}/convert`,headers:{...withKey(A,missingConvertKey),'if-match':'"1"'},payload:providerConvertPayload}),
     ]);
     await assertSameNotFound(foreignProviderConvert,missingProviderConvert,'POST convert foreign provider proposal');
+    const reviewedPayload={checkpointVersion:1,snapshotGeneration:1,mappingVersion:1,rows:[{rowNumber:1,clientDecision:'create_new'}]};
+    const reviewedHeaders={...withKey(A,randomUUID()),'if-match':'"1"'};
+    const reviewedForeign=await app.inject({method:'POST',url:`/v1/import-center/provider-sync-proposals/${foreignProviderProposalId}/convert-reviewed`,headers:reviewedHeaders,payload:reviewedPayload});
+    const reviewedMissing=await app.inject({method:'POST',url:`/v1/import-center/provider-sync-proposals/${missingProviderProposalId}/convert-reviewed`,headers:reviewedHeaders,payload:reviewedPayload});
+    await assertSameNotFound(reviewedForeign,reviewedMissing,'reviewed foreign provider conversion');
+    const receiptForeign=await app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${foreignProviderProposalId}/conversion-intent`,headers:reviewedHeaders});
+    const receiptMissing=await app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${missingProviderProposalId}/conversion-intent`,headers:reviewedHeaders});
+    await assertSameNotFound(receiptForeign,receiptMissing,'foreign provider conversion receipt');
+    const fenceForeign=await app.inject({method:'POST',url:`/v1/import-center/provider-sync-proposals/${foreignProviderProposalId}/conversion-intent/cancel`,headers:reviewedHeaders,payload:{}});
+    const fenceMissing=await app.inject({method:'POST',url:`/v1/import-center/provider-sync-proposals/${missingProviderProposalId}/conversion-intent/cancel`,headers:reviewedHeaders,payload:{}});
+    await assertSameNotFound(fenceForeign,fenceMissing,'foreign provider conversion cancellation');
+    const batchQuery='?batchId='+randomUUID();
+    const selectionForeign=await app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${foreignProviderProposalId}/reconciliation`+batchQuery,headers:A});
+    const selectionMissing=await app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${missingProviderProposalId}/reconciliation`+batchQuery,headers:A});
+    await assertSameNotFound(selectionForeign,selectionMissing,'foreign proposal selection');
+    for(const method of ['GET','PUT']){
+      const payload=method==='PUT'?{targetProposalId:randomUUID(),targetBatchId:randomUUID(),targetBatchVersion:3}:undefined;
+      const request=id=>app.inject({method,url:`/v1/import-center/provider-sync-proposals/${id}/reconciliation/rows/1/resolution`+batchQuery,headers:A,payload});
+      await assertSameNotFound(await request(foreignProviderProposalId),await request(missingProviderProposalId),'foreign omitted row resolution '+method);
+    }
+    const exceptionChecks=[
+      id=>app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${id}/rows/1/exception/correction/target-status`,headers:A}),
+      id=>app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${id}/rows/1/exception/correction`,headers:A}),
+      id=>app.inject({method:'PUT',url:`/v1/import-center/provider-sync-proposals/${id}/rows/1/exception/correction`,headers:A,
+        payload:{targetProposalId:randomUUID(),targetBatchId:randomUUID(),targetBatchVersion:3}}),
+      id=>app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${id}/exceptions`,headers:A}),
+      id=>app.inject({method:'GET',url:`/v1/import-center/provider-sync-proposals/${id}/rows/1/exception`,headers:A}),
+      id=>app.inject({method:'PUT',url:`/v1/import-center/provider-sync-proposals/${id}/rows/1/exception`,headers:A,
+        payload:{snapshotGeneration:1,checkpointVersion:1,mappingVersion:1,classification:'invalid'}}),
+    ];
+    for(const check of exceptionChecks)
+      await assertSameNotFound(await check(foreignProviderProposalId),await check(missingProviderProposalId),'foreign review exception');
     const foreignProviderProposalAfter=(await fixturePool.query('SELECT checkpoint_version AS "checkpointVersion",items,item_count AS "itemCount",payload_hash AS "payloadHash" FROM provider_import_review_proposals WHERE agency_id=$1 AND id=$2',['11111111-1111-4111-8111-222222222222',foreignProviderProposalId])).rows[0];
     assert.equal(foreignProviderProposalAfter.checkpointVersion,1);assert.equal(foreignProviderProposalAfter.itemCount,1);assert.deepEqual(foreignProviderProposalAfter.items,[{sourceRecordId:providerSourceRecordId,sourceVersion:'rev-ac14',customerName:'Synthetic AC-14 provider client'}]);assert.equal(foreignProviderProposalAfter.payloadHash.length,32,'foreign proposal digest remains unchanged');
     assert.equal(Number((await fixturePool.query("SELECT count(*)::integer AS count FROM provider_import_review_conversions WHERE agency_id=$1 AND proposal_id=$2",['11111111-1111-4111-8111-111111111111',foreignProviderProposalId])).rows[0].count),0,'foreign proposal probes create no tenant A conversion');
@@ -19828,6 +19899,22 @@ test('document bytes are stored privately in quarantine and cannot satisfy workf
   assert.equal(badSignature.statusCode,415);
   const [received,replayed]=await Promise.all([upload(),upload()]);
   assert.equal(received.statusCode,201,received.body);
+  const documentId=created.json().id;
+  const intentUrl=`/v1/claims/${isolatedClaimId}/documents/${documentId}/content-upload-intent`;
+  const artifact=(await fixturePool.query('SELECT id FROM document_versions WHERE agency_id=$1 AND document_id=$2 AND blob_ordinal=1',[demoActors['admin-a'].agencyId,documentId])).rows[0];
+  assert.ok(artifact);
+  const originalIntent=await app.inject({method:'GET',url:intentUrl,headers:withKey(A,uploadKey)});
+  assert.equal(originalIntent.statusCode,200,originalIntent.body);
+  assert.match(originalIntent.headers['cache-control'],/no-store/);
+  assert.deepEqual(originalIntent.json(),{claimId:isolatedClaimId,documentId,state:'created',artifactId:artifact.id});
+  const fenceHeaders=withKey(A,randomUUID());
+  const cancelledIntent=await app.inject({method:'POST',url:intentUrl+'/cancel',headers:fenceHeaders,payload:{}});
+  assert.equal(cancelledIntent.statusCode,200,cancelledIntent.body);
+  assert.match(cancelledIntent.headers['cache-control'],/no-store/);
+  assert.deepEqual(cancelledIntent.json(),{claimId:isolatedClaimId,documentId,state:'cancelled',artifactId:null});
+  const fencedIntent=await app.inject({method:'GET',url:intentUrl,headers:fenceHeaders});
+  assert.equal(fencedIntent.statusCode,200,fencedIntent.body);
+  assert.deepEqual(fencedIntent.json(),cancelledIntent.json());
   const storedUpload=(await fixturePool.query('SELECT response_body FROM idempotency_records WHERE agency_id=$1 AND operation=$2 AND idempotency_key=$3',[demoActors['admin-a'].agencyId,'document.content.receive',hashIdempotencyKey(uploadKey)])).rows[0];assert.ok(storedUpload);assert.deepEqual(storedUpload.response_body,{id:created.json().id},'document content retry snapshots keep only the route lookup key');
   assertOpenApiSchema('Document',received.json());
   assert.equal(received.json().status,'quarantined');
@@ -26004,12 +26091,43 @@ test('claim export cancellation maps SQL serialization conflicts to 409 without 
   }
 });
 
+test('claim export cancellation returns a bounded response when connection checkout fails before SQL', {timeout:20000}, async()=>{
+  const agencyId=demoActors['admin-a'].agencyId,actorId=demoActors['admin-a'].id;
+  const createKey='claim-export-job-checkout-failure-create-01',cancelKey='claim-export-job-checkout-failure-cancel-01';
+  const fixtureFailureCode='ECONNRESET';let jobId,queueApp,cancelApp,checkoutAttempts=0,guardedSqlSubmissions=0;
+  const unavailablePool={
+    query(sql,...args){if(typeof sql==='string'&&sql.includes('FROM app_cancel_claim_export_job'))guardedSqlSubmissions++;return pool.query(sql,...args);},
+    async connect(){checkoutAttempts++;const error=new Error('Synthetic private failure detail must not reach the response.');error.code=fixtureFailureCode;throw error;},
+  };
+  try{
+    queueApp=await buildTestApp({pool});
+    const created=await queueApp.inject({method:'POST',url:'/v1/exports/claims/jobs',headers:withKey(A,createKey),payload:{}});
+    assert.equal(created.statusCode,202,created.body);jobId=created.json().id;
+    cancelApp=await buildTestApp({pool:unavailablePool});
+    const response=await cancelApp.inject({method:'POST',url:`/v1/exports/claims/jobs/${jobId}/cancel`,headers:withKey(A,cancelKey),payload:{}});
+    assert.equal(response.statusCode,503,`the synthetic ${fixtureFailureCode} is mapped to a bounded service response`);
+    const problem=response.json();
+    assert.equal(problem.status,503);assert.equal(problem.type,'about:blank');assert.equal(problem.title,'Service Unavailable');
+    assert.equal(JSON.stringify(problem).includes('Synthetic private failure detail'),false,'the failure response does not disclose database details');
+    assert.equal(checkoutAttempts,1,'the request failed while acquiring its database connection');
+    assert.equal(guardedSqlSubmissions,0,'the guarded SQL transition was never submitted');
+    const current=(await fixturePool.query('SELECT status,attempts FROM claim_export_jobs WHERE agency_id=$1 AND id=$2',[agencyId,jobId])).rows[0];
+    assert.deepEqual(current,{status:'queued',attempts:0},'a connection failure does not change the queued job');
+    const events=(await fixturePool.query("SELECT event_type FROM audit_events WHERE agency_id=$1 AND object_type='claim_export_job' AND object_id=$2 ORDER BY occurred_at,id",[agencyId,jobId])).rows;
+    assert.deepEqual(events,[{event_type:'claim_export_job.queued'}],'the failed request adds no cancellation audit event');
+  }finally{
+    if(cancelApp)await cancelApp.close();if(queueApp)await queueApp.close();
+    if(jobId){await fixturePool.query("DELETE FROM audit_events WHERE agency_id=$1 AND object_type='claim_export_job' AND object_id=$2",[agencyId,jobId]);await fixturePool.query('DELETE FROM claim_export_jobs WHERE agency_id=$1 AND id=$2',[agencyId,jobId]);}
+    await fixturePool.query('DELETE FROM idempotency_records WHERE agency_id=$1 AND actor_id=$2 AND idempotency_key=ANY($3::text[])',[agencyId,actorId,[hashIdempotencyKey(createKey),hashIdempotencyKey(cancelKey)]]);
+  }
+});
+
 test('claim export cancellation loses safely when the worker leases the job after the requester read', {timeout:20000}, async()=>{
   const agencyId=demoActors['admin-a'].agencyId,actorId=demoActors['admin-a'].id;
   const createKey='claim-export-job-lease-race-create-01',cancelKey='claim-export-job-lease-race-cancel-01';
   const workerActorId=randomUUID();
   const workerPool=new Pool({connectionString:process.env.OCS_CLAIM_EXPORT_WORKER_TEST_DATABASE_URL,max:1,application_name:'ocs-test-export-cancel-lease-race'});
-  let workerRole,priorWorkerIdentity,jobId,queueApp,cancelApp,releaseCancelSql;
+  let workerRole,priorWorkerIdentity,jobId,queueApp,cancelApp,releaseCancelSql,cancellation;
   let cancelSqlReachedResolve;
   const cancelSqlReached=new Promise(resolve=>{cancelSqlReachedResolve=resolve;});
   const waitBeforeCancelSql=new Promise(resolve=>{releaseCancelSql=resolve;});
@@ -26039,8 +26157,14 @@ test('claim export cancellation loses safely when the worker leases the job afte
     const created=await queueApp.inject({method:'POST',url:'/v1/exports/claims/jobs',headers:withKey(A,createKey),payload:{}});
     assert.equal(created.statusCode,202,created.body);jobId=created.json().id;
 
-    const cancellation=cancelApp.inject({method:'POST',url:`/v1/exports/claims/jobs/${jobId}/cancel`,headers:withKey(A,cancelKey),payload:{}});
-    await Promise.race([cancelSqlReached,new Promise((_,reject)=>setTimeout(()=>reject(new Error('cancel route did not reach the guarded SQL transition')),5000))]);
+    cancellation=cancelApp.inject({method:'POST',url:`/v1/exports/claims/jobs/${jobId}/cancel`,headers:withKey(A,cancelKey),payload:{}});
+    let transitionDeadline;
+    const transitionOutcome=await Promise.race([
+      cancelSqlReached.then(()=>({kind:'sql'})),
+      cancellation.then(response=>({kind:'response',statusCode:response.statusCode,problemStatus:response.json()?.status,problemType:response.json()?.type==='about:blank'?'about:blank':'other'}),error=>({kind:'rejected',code:typeof error?.code==='string'&&/^[A-Z0-9_]{1,32}$/.test(error.code)?error.code:'UNSPECIFIED'})),
+      new Promise(resolve=>{transitionDeadline=setTimeout(()=>resolve({kind:'timeout'}),5000);}),
+    ]).finally(()=>clearTimeout(transitionDeadline));
+    assert.equal(transitionOutcome.kind,'sql',transitionOutcome.kind==='timeout'?'cancel route did not reach the guarded SQL transition within five seconds':`cancel request completed before the guarded SQL transition: ${JSON.stringify(transitionOutcome)}`);
 
     const worker=await workerPool.connect();let lease;
     try{
@@ -26061,6 +26185,7 @@ test('claim export cancellation loses safely when the worker leases the job afte
     assert.deepEqual(events,[{event_type:'claim_export_job.queued'},{event_type:'claim_export_job.leased'}],'the rejected cancellation adds no terminal audit event');
   }finally{
     releaseCancelSql();
+    if(cancellation)await cancellation.catch(()=>{});
     if(cancelApp)await cancelApp.close();if(queueApp)await queueApp.close();
     if(jobId){
       await fixturePool.query("DELETE FROM audit_events WHERE agency_id=$1 AND object_type='claim_export_job' AND object_id=$2",[agencyId,jobId]);
@@ -29139,6 +29264,84 @@ test('Document family job status read exercises a closed permissioned observatio
  const claimId=await createAssistantScopedClaimFixture('JOB-STATUS-'+randomUUID()),documentId=randomUUID(),agencyId=demoActors['admin-a'].agencyId;
  await fixturePool.query("INSERT INTO documents(id,agency_id,claim_id,file_name,media_type,classification,scan_status,status,created_by)VALUES($1,$2,$3,'Synthetic job-status metadata.pdf','application/pdf','internal','not_uploaded','metadata_only',$4)",[documentId,agencyId,claimId,demoActors['admin-a'].id]);
  const url='/v1/agency/documents/'+documentId+'/retention-jobs',out=await app.inject({method:'GET',url,headers:A});assert.equal(out.statusCode,200,out.body);assert.deepEqual(out.json(),{items:[],nextCursor:null});assert.equal(out.headers['cache-control'],'private, no-store');assert.equal((await app.inject({method:'GET',url,headers:{'x-ocs-demo-actor':'assistant-a'}})).statusCode,403);assert.equal((await app.inject({method:'GET',url:'/v1/agency/documents/'+randomUUID()+'/retention-jobs',headers:A})).statusCode,404);
+});
+
+test('Provider exception correction validates pending and corrected receipts in the OpenAPI collector',async t=>{
+  const {correctionFixture}=await import('./provider-exception-correction-fixture.js'),f=await correctionFixture(t);
+  await f.admit();
+  const target=await f.target();
+  observeAppResponses(f.h.app,'provider-exception-correction');
+  const pending=await f.correct('GET');assert.equal(pending.statusCode,200,pending.body);
+  assertOpenApiSchema('ProviderExceptionCorrection',pending.json());assert.equal(pending.json().pendingReason,'awaiting_verification');
+  const corrected=await f.correct('PUT',target);assert.equal(corrected.statusCode,200,corrected.body);
+  assertOpenApiSchema('ProviderExceptionCorrection',corrected.json());assert.equal(corrected.json().correctedBy,f.requester.id);
+  assert.deepEqual((await f.correct('GET')).json(),corrected.json());
+  const status=await f.h.app.inject({method:'GET',url:f.path+'/rows/1/exception/correction/target-status'});
+  assert.equal(status.statusCode,200,status.body);assertOpenApiSchema('ProviderCorrectionTargetStatus',status.json());
+  assert.equal(status.json().currentBatchVersion,status.json().verifiedBatchVersion);assert.equal(status.json().currentBatchStatus,'applied');
+
+});
+
+test('Provider exception admission exercises typed current and historical receipts and list in the OpenAPI collector',async t=>{
+  const {providerExceptionFixture}=await import('./provider-review-exception-fixture.js');
+  const f=await providerExceptionFixture(t);
+  observeAppResponses(f.h.app,'provider-review-exception');
+  const fresh=await f.send('GET',1);assert.equal(fresh.statusCode,200,fresh.body);
+  assertOpenApiSchema('ProviderReviewException',fresh.json());assert.equal(fresh.json().state,'unrecorded');
+  const record=await f.send('PUT',1,f.decision);assert.equal(record.statusCode,200,record.body);
+  assertOpenApiSchema('ProviderReviewException',record.json());assert.equal(record.json().recordedBy,f.requester.id);
+  const list=await f.send('GET',null);assert.equal(list.statusCode,200,list.body);
+  assertOpenApiSchema('ProviderReviewExceptionPage',list.json());assert.deepEqual(list.json().items,[record.json()]);
+});
+
+test('Verified ClaimWizard comparison returns a closed reference page in the OpenAPI collector',async t=>{
+  const f=await importReadFixture(t,{recordCount:0,draftCount:0});
+  const agencyId=f.h.agency;
+  const {ids:[current,previous],privateMarker}=await seedClaimWizardSummaries(fixturePool,agencyId,f.requester.id,2);
+  const digest=value=>createHash('sha256').update(value).digest('hex');
+  for(const [proposalId,generation,checkpoint] of [[previous,1,1],[current,2,3]]){
+    const receipt={kind:'synthetic-claimwizard-full-export-end-v1',agencyId,generation,startCheckpoint:checkpoint,
+      endCheckpoint:checkpoint,scopeDigest:digest('synthetic-collector-scope'),pageCount:1,rowCount:1,
+      pages:[{rowCount:1,identityDigest:digest(JSON.stringify([privateMarker]))}]};
+    await fixturePool.query('UPDATE provider_import_review_proposals SET export_end=$3 WHERE agency_id=$1 AND id=$2',[agencyId,proposalId,receipt]);
+  }
+  await fixturePool.query("UPDATE provider_import_source_status SET checkpoint_version=4 WHERE agency_id=$1 AND source='ClaimWizard'",[agencyId]);
+  observeAppResponses(f.h.app,'claimwizard-export-comparison');
+  const page=await f.h.app.inject({method:'GET',url:'/v1/import-center/claimwizard-export-absences?previousGeneration=1&currentGeneration=2'});
+  assert.equal(page.statusCode,200,page.body);
+  assert.deepEqual(page.json(),{previousGeneration:1,currentGeneration:2,items:[],ambiguousMissing:0,nextCursor:null});
+});
+
+test('Provider row disposition exercises unresolved, creation and historical replay in the OpenAPI collector',async t=>{
+  const f=await importReadFixture(t,{recordCount:0,draftCount:0});
+  const {worker}=await seedClaimWizardSummaries(fixturePool,f.h.agency,f.requester.id,2);
+  const rows=syntheticImportRows(randomUUID(),2);
+  observeAppResponses(f.h.app,'provider-row-resolution');
+  async function reviewed(checkpoint,items,selected) {
+    const proposalId=randomUUID(),payload=JSON.stringify(items);
+    await fixturePool.query(`INSERT INTO provider_import_review_proposals
+      (id,agency_id,source,page_key,checkpoint_version,snapshot_generation,worker_runtime_id,items,item_count,payload_hash)
+      VALUES($1,$2,'ClaimWizard',$3,$4,2,$5,$6,$7,$8)`,[proposalId,f.h.agency,randomBytes(32).toString('hex'),checkpoint,worker,
+      payload,items.length,createHash('sha256').update(payload).digest()]);
+    const response=await f.produce('POST','provider-sync-proposals/'+proposalId+'/convert-reviewed',{checkpointVersion:checkpoint,
+      snapshotGeneration:2,mappingVersion:1,rows:[{rowNumber:selected,clientDecision:'create_new'}]},checkpoint);
+    assert.equal(response.status,201,JSON.stringify(response.body));
+    return {proposalId,batchId:response.body.batchId};
+  }
+  const origin=await reviewed(3,rows,2);
+  await fixturePool.query("UPDATE provider_import_source_status SET checkpoint_version=4 WHERE agency_id=$1 AND source='ClaimWizard'",[f.h.agency]);
+  const target=await reviewed(4,[rows[0]],1);
+  assert.equal((await f.produce('POST','batches/'+target.batchId+'/submit',{},1)).status,200);
+  assert.equal((await f.produce('POST','batches/'+target.batchId+'/decision',{decision:'approve'},2,f.reviewer)).status,200);
+  f.h.setActor(f.requester);
+  const url='/v1/import-center/provider-sync-proposals/'+origin.proposalId+'/reconciliation/rows/1/resolution?batchId='+origin.batchId;
+  const get=()=>f.h.app.inject({method:'GET',url});
+  const before=await get();assert.equal(before.statusCode,200,before.body);
+  assertOpenApiSchema('ProviderRowResolution',before.json());assert.equal(before.json().state,'unresolved');
+  const recorded=await f.h.app.inject({method:'PUT',url,payload:{targetProposalId:target.proposalId,targetBatchId:target.batchId,targetBatchVersion:3}});
+  assert.equal(recorded.statusCode,200,recorded.body);
+  assertOpenApiSchema('ProviderRowResolution',recorded.json());assert.equal(recorded.json().resolvedBy,f.requester.id);
+  assert.deepEqual((await get()).json(),recorded.json());
 });
 
 test('Carrier catalog, durable outcomes and asset lineage exercise positive responses in the global OpenAPI collector',async()=>{

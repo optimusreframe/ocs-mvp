@@ -8,6 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const screen = readFileSync(resolve(root, 'src/staff-agency-branding-admin.js'), 'utf8');
 const demo = readFileSync(resolve(root, 'src/full-demo.js'), 'utf8');
 const staffAuthGateView = readFileSync(resolve(root, 'src/staff-auth-gate-view.js'), 'utf8');
+const staffEntry = readFileSync(resolve(root, 'src/staff-entry.js'), 'utf8');
 const authenticatedWorkspace = `${demo}\n${staffAuthGateView}`;
 
 test('branding editor is available only to an authenticated agency Admin', () => {
@@ -44,4 +45,19 @@ test('branding save uses the authenticated agency profile API and has loading, e
   assert.match(screen, /error\?\.status === 412/);
   assert.match(screen, /role', 'alert'/);
   assert.match(screen, /role', 'status'/);
+});
+
+test('dedicated Staff exposes the public name, brand color, and logo through the existing recovery client', () => {
+  assert.match(staffEntry, /brandingManage=selectedAgency\.role==='agency_admin'&&snapshot\.role==='agency_admin'[\s\S]*?snapshot\.capabilities\.includes\('agency\.access\.manage'\)/);
+  assert.match(staffEntry, /dataset\.staffAgencyBrandingOpen/);
+  assert.match(staffEntry, /await inspect\(\);[\s\S]*?workspace\.querySelector\('\[data-staff-agency-branding-open\]'\)\?\.focus\(\)/);
+  assert.match(staffEntry, /dataset\.staffAgencyBrandingHost/);
+  assert.match(staffEntry, /view\.mount\(host\)/);
+  assert.match(staffEntry, /editableFields:\['displayName','brandColor'\], includeLogo:true/);
+  assert.match(staffEntry, /createStaffAgencyBrandingClient\(\{getClient:\(\)=>baseClient/);
+  assert.match(screen, /payloadForFields\(state\.values, fields\)/);
+  assert.match(screen, /dataset\.staffAgencyBrandingPanel/);
+  assert.match(screen, /fields\.filter\(field => field !== 'brandColor'\)/);
+  assert.match(screen, /if \(fields\.includes\('brandColor'\)\)/);
+  assert.match(screen, /if\(!includeLogo\|\|typeof client\.readAgencyLogoContext/);
 });

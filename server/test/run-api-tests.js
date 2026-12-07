@@ -72,7 +72,20 @@ async function runTests(adminDatabaseUrl, databaseUrl, policyWorkerDatabaseUrl, 
   } finally {
     if(dedicated.length&&reserved){
       const owned=(await admin.query('SELECT datname FROM pg_database WHERE datname=ANY($1::text[]) ORDER BY datname',[ownedNames])).rows.map(row=>row.datname);
-      isolation.copiesCreated=owned.filter(name=>name!==templateName);
+      for(const file of dedicated){
+        try {
+          const record=JSON.parse(await readFile(path.join(evidenceRun.directory,file,'dedicated-database.json'),'utf8'));
+          const name=dedicatedFamilyDatabaseName(dbName,file);
+          assert.equal(record.databaseName,name);
+          assert.equal(record.templateName,templateName);
+          assert.equal(record.file,file);
+          isolation.copiesCreated.push(name);
+          if(record.cleanedAfterFile && !owned.includes(name))isolation.cleaned.push(name);
+        } catch(error) {
+          if(error.code!=='ENOENT')isolation.cleanupErrors++;
+        }
+      }
+      for(const name of owned)if(name!==templateName && !isolation.copiesCreated.includes(name))isolation.copiesCreated.push(name);
       for(const name of owned){
         assert.ok(ownedNames.includes(name)&&name!==dbName);
         try{await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()',[name]);await admin.query('DROP DATABASE "'+name+'"');isolation.cleaned.push(name);}catch{isolation.cleanupErrors++;}

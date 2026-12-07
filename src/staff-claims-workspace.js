@@ -1,3 +1,7 @@
+import {canonicalClaimHolderIds} from './claim-holder-set.js';
+import { documentContentUploadIntentPath, projectDocumentContentUploadIntent } from './staff-document-content-upload-intent.js';
+import { requestJson } from './staff-read-transport.js';
+import { readStaffCapabilitiesSnapshot, validateAccessPolicy, validateCapabilities } from './staff-capabilities.js';
 import {createStaffImportLifecycleSdk} from './staff-import-lifecycle-sdk.js';
 import {createStaffImportDraftSdk} from './staff-import-draft-sdk.js';
 import {createStaffImportPreviewSdk} from './staff-import-preview-sdk.js';
@@ -143,24 +147,6 @@ function projectChecklistCreationIntent(body,taskId){
   return Object.freeze({taskId:body.taskId,state:body.state,itemId:body.itemId});
 }
 
-async function requestJson(fetchImpl, agencyId, path, headers = {}, signal) {
-  const response = await fetchImpl(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    headers: { ...headers, accept: 'application/json', 'x-ocs-agency-id': agencyId },
-    ...(signal ? { signal } : {}),
-  });
-  if(isCustomValuesPath(path))return customValuesResponse(response);
-  if (response.status === 401) throw Object.assign(new Error('La sesión expiró. Vuelve a iniciar sesión.'), { status: 401 });
-  if (response.status === 403) throw Object.assign(new Error(path.startsWith('/v1/client-views') ? 'Tu rol no tiene permiso para leer vistas personales de clientes en esta agencia.' : path.startsWith('/v1/claim-views') ? 'Tu rol no tiene permiso para leer vistas personales de claims en esta agencia.' : path.includes('/approvals') ? 'Tu rol no tiene permiso para consultar propuestas en esta agencia.' : path.includes('/role-capabilities') ? 'Tu rol no tiene permiso para administrar la configuración de roles.' : path.includes('/custom-fields') ? 'Tu rol no tiene permiso para administrar los campos configurables de esta agencia.' : path.includes('/documents') ? 'Tu rol no tiene permiso para leer documentos en esta agencia.' : path.includes('/notes') ? 'Tu rol no tiene permiso para leer notas en esta agencia.' : path.includes('/calendar/') ? 'Tu rol no tiene permiso para leer el calendario en esta agencia.' : path.startsWith('/v1/tasks') ? 'Tu rol no tiene permiso para leer tareas en esta agencia.' : path.startsWith('/v1/clients/') ? 'Tu rol no tiene permiso para leer el perfil del cliente en esta agencia.' : path.startsWith('/v1/carrier') ? 'Tu rol no tiene permiso para leer aseguradoras en esta agencia.' : 'Tu rol no tiene permiso para leer claims en esta agencia.'), { status: 403 });
-  if (response.status === 404) throw Object.assign(new Error(path.startsWith('/v1/client-views') ? 'La vista de clientes no existe o está fuera del alcance de tu rol.' : path.startsWith('/v1/claim-views') ? 'La vista de claims no existe o está fuera del alcance de tu rol.' : path.includes('/documents') ? 'El documento o expediente no existe o está fuera del alcance de tu rol.' : path.includes('/notes') ? 'La nota o el claim no existe o está fuera del alcance de tu rol.' : path.includes('/calendar/') ? 'La cita no existe o está fuera del alcance de tu rol.' : path.startsWith('/v1/tasks') ? 'La tarea no existe o está fuera del alcance de tu rol.' : path.startsWith('/v1/clients/') ? 'El cliente no existe o está fuera del alcance de tu rol.' : path.startsWith('/v1/carrier') ? 'La aseguradora no existe o está fuera del alcance de tu rol.' : 'El claim no existe o está fuera del alcance de tu rol.'), { status: 404 });
-  if (!response.ok) throw Object.assign(new Error(path.startsWith('/v1/client-views') ? `No se pudo cargar la vista de clientes (HTTP ${response.status}).` : `No se pudo cargar el workspace (HTTP ${response.status}).`), { status: response.status });
-  if(path.startsWith('/v1/client-views')){try{return await response.json();}catch{throw new Error('La vista de clientes no pasó la validación del cliente.');}}
-  if(path.startsWith('/v1/claim-views')){try{return await response.json();}catch{throw new Error('La vista de claims no pasó la validación del cliente.');}}
-  return response.json();
-}
-
 async function requestMutation(fetchImpl, agencyId, path, { method, headers, body, entity = 'claim', signal } = {}) {
   const response = await fetchImpl(path, {
     method,
@@ -180,21 +166,16 @@ async function requestMutation(fetchImpl, agencyId, path, { method, headers, bod
   if (response.status === 404) throw Object.assign(new Error(`${article} ${label} no existe o está fuera del alcance de tu rol.`), { status: 404 });
   if (response.status === 412) throw Object.assign(new Error(`${article} ${label} cambió desde que la abriste. Actualiza y vuelve a intentarlo.`), { status: 412 });
   if(response.status===409&&method==='PATCH'&&entity==='claim'&&path.startsWith('/v1/claims/')&&UUID.test(path.slice('/v1/claims/'.length))){
-    let code;try{code=response.headers?.get('x-ocs-claim-region-conflict')}catch{}
-    if(['CLAIM_REGION_ASSIGNEE_INACTIVE','CLAIM_REGION_ASSIGNEE_LICENSE_REQUIRED'].includes(code))throw Object.assign(new Error('Claim region requires an assignee eligibility review.'),{status:409,code});
+    const holders=closedClientRelationObject(body,['policyholderIds']);
+    let code;
+    try{code=response.headers?.get(holders?'x-ocs-claim-holder-conflict':'x-ocs-claim-region-conflict');}catch{}
+    if(holders&&code==='LINK_PROTECTED')throw Object.assign(Error('The policyholder link is protected.'),{status:409,code:'CLAIM_HOLDER_LINK_PROTECTED'});
+    if(!holders&&['CLAIM_REGION_ASSIGNEE_INACTIVE','CLAIM_REGION_ASSIGNEE_LICENSE_REQUIRED'].includes(code))throw Object.assign(new Error('Claim region requires an assignee eligibility review.'),{status:409,code});
   }
   if (!response.ok) throw Object.assign(new Error(`No se pudo guardar ${article.toLowerCase()} ${label} (HTTP ${response.status}).`), { status: response.status });
   if(path.startsWith('/v1/client-views')){try{return await response.json();}catch{throw new Error('La vista de clientes no pasó la validación del cliente.');}}
   if(path.startsWith('/v1/claim-views')){try{return await response.json();}catch{throw new Error('La vista de claims no pasó la validación del cliente.');}}
   return response.json();
-}
-
-function validateCapabilities(body) {
-  if (!body || !Array.isArray(body.capabilities) || body.capabilities.length > 100
-    || !body.capabilities.every((capability) => typeof capability === 'string' && /^[a-z][a-z0-9_.]{1,79}$/.test(capability))) {
-    throw new Error('La respuesta de permisos no pasó la validación del cliente.');
-  }
-  return Object.freeze([...new Set(body.capabilities)]);
 }
 
 const APPROVAL_STATUSES = new Set(['draft', 'pending', 'approved', 'rejected', 'cancelled']);
@@ -450,6 +431,16 @@ function validatePolicy(item, expectedClientId) {
     && ['active', 'archived'].includes(item.status) && Number.isSafeInteger(item.version) && item.version > 0);
 }
 
+function projectClaimPolicy(item){
+  return Object.freeze({id:item.id,clientId:item.clientId,propertyId:item.propertyId,carrierName:item.carrierName,effectiveDate:item.effectiveDate,
+    expirationDate:item.expirationDate,status:item.status,version:item.version});
+}
+function projectClaimLink(item,claimId,clientId){
+  if(!closedClientRelationObject(item,['id','clientId','propertyId','policyId','version'],['claimNumber','policyholderIds','lossType','lossDate','region','stage','status','assigneeMembershipId','createdAt'])||!UUID.test(claimId)||item.id!==claimId||!UUID.test(item.clientId)||clientId&&item.clientId!==clientId||!UUID.test(item.propertyId)||
+    !(item.policyId===null||UUID.test(item.policyId))||!Number.isSafeInteger(item.version)||item.version<1)throw Error('El vínculo del expediente no es válido.');
+  return Object.freeze({id:item.id,clientId:item.clientId,propertyId:item.propertyId,policyId:item.policyId,version:item.version});
+}
+
 function validateMortgage(item, expectedPropertyId) {
   return Boolean(item && UUID.test(item.id) && item.propertyId === expectedPropertyId && UUID.test(item.propertyId)
     && validText(item.lenderName, 160) && ['active', 'paid_off', 'unknown'].includes(item.loanStatus)
@@ -565,18 +556,6 @@ function validateClaimDocumentExtractionDraft(item, claimId) {
     && (item.reviewedAt === null || typeof item.reviewedAt === 'string' && Number.isFinite(Date.parse(item.reviewedAt)))
     && typeof item.createdAt === 'string' && Number.isFinite(Date.parse(item.createdAt))
     && typeof item.updatedAt === 'string' && Number.isFinite(Date.parse(item.updatedAt)));
-}
-
-function validateAccessPolicy(body) {
-  const p = body?.accessPolicy;
-  if (!p || !['assigned_or_created', 'agency_wide'].includes(p.clientScope)
-    || !['assigned_or_created', 'agency_wide'].includes(p.claimScope)
-    || !['assigned_or_created', 'agency_wide'].includes(p.taskScope)
-    || !['visible', 'hidden'].includes(p.clientContactVisibility)
-    || !['visible', 'hidden'].includes(p.mortgageVisibility)
-    || !['standard_only', 'all'].includes(p.documentAccess)
-    || !['standard_only', 'all'].includes(p.noteAccess)) throw new Error('La política de acceso no pasó la validación del cliente.');
-  return Object.freeze({ ...p });
 }
 
 function validateClaimUpdate(body, claimId) {
@@ -730,8 +709,24 @@ export function createStaffClaimsWorkspace({ fetchImpl = globalThis.fetch, agenc
     financeAnnotations(){return createStaffFinanceAnnotationSdk({read:(path,headers,signal)=>requestJson(fetchImpl,agencyId,path,headers,signal),write:(path,options,signal)=>requestMutation(fetchImpl,agencyId,path,{...options,signal})});},
     importLifecycle(){return createStaffImportLifecycleSdk({read:(path,headers,signal)=>requestJson(fetchImpl,agencyId,path,headers,signal),write:(path,options,signal)=>requestMutation(fetchImpl,agencyId,path,{...options,signal})});},
     importDrafts(){return createStaffImportDraftSdk({read:(path,headers,signal)=>requestJson(fetchImpl,agencyId,path,headers,signal),write:(path,options,signal)=>requestMutation(fetchImpl,agencyId,path,{...options,signal})});},
-    importPreview(){return createStaffImportPreviewSdk({preview:(body,signal)=>requestMutation(fetchImpl,agencyId,'/v1/import-center/preview',{method:'POST',body,signal})});},
-    importCenter(){return createStaffImportCenterSdk({read:(path,signal)=>requestJson(fetchImpl,agencyId,path,{},signal)});},
+    importPreview(){
+      const post=(path,body,signal)=>requestMutation(fetchImpl,agencyId,path,{method:'POST',body,signal});
+      return createStaffImportPreviewSdk({preview:(body,signal)=>post('/v1/import-center/preview',body,signal),reconcile:(body,signal)=>post('/v1/import-center/batches/reconcile',body,signal)});
+    },
+    importCenter(){
+      const put=(path,body,signal)=>requestMutation(fetchImpl,agencyId,path,{method:'PUT',body,signal});
+      return createStaffImportCenterSdk({
+        read:(path,signal,headers={})=>requestJson(fetchImpl,agencyId,path,headers,signal),
+        restartGeneration:(version,signal)=>requestMutation(fetchImpl,agencyId,'/v1/import-center/provider-sync-restart-requests',{
+          method:'POST', headers:{'if-match':'"'+version+'"'},body:{source:'ClaimWizard',expectedCheckpointVersion:version},signal,
+        }),
+        writeResolution:put,writeException:put,writeCorrection:put,
+        previewProposal:(id,checkpointVersion,signal)=>requestMutation(fetchImpl,agencyId,
+          `/v1/import-center/provider-sync-proposals/${id}/preview`,{
+            method:'POST', headers:{'if-match':`"${checkpointVersion}"`,'x-ocs-source-version-comparison':'1'}, body:{checkpointVersion}, signal,
+          }),
+      });
+    },
     financeMirror(){return createStaffFinanceMirrorSdk({read:(path,signal,context)=>requestJson(fetchImpl,agencyId,path,context?{'if-ocs-finance-read-context':context}:{},signal)});},
     mitigationDocuments(claimId){return createStaffMitigationDocumentSdk({claimId,read:(path,headers)=>requestJson(fetchImpl,agencyId,path,headers),write:(path,options)=>requestMutation(fetchImpl,agencyId,path,options)});},
     mitigationShares(claimId){return createStaffMitigationShareSdk({agencyId,claimId,read:(path,headers)=>requestJson(fetchImpl,agencyId,path,headers),write:(path,options)=>requestMutation(fetchImpl,agencyId,path,options)});},
@@ -1032,12 +1027,8 @@ export function createStaffClaimsWorkspace({ fetchImpl = globalThis.fetch, agenc
       if (!body || body.id !== claimId || body.clientId !== clientId || !Number.isSafeInteger(body.version) || body.version < 1 || !Array.isArray(body.policyholderIds) || body.policyholderIds.length > 10 || body.policyholderIds.some(id => !UUID.test(id)) || new Set(body.policyholderIds).size !== body.policyholderIds.length) throw new Error('El contexto documental no pasó la validación del cliente.');
       return Object.freeze({claimId: body.id, clientId: body.clientId, version: body.version, policyholderIds: Object.freeze([...body.policyholderIds])});
     },
-    async readCapabilitiesSnapshot() {
-      const body = await requestJson(fetchImpl, agencyId, '/v1/agency/my-capabilities');
-      const capabilities = validateCapabilities(body), accessPolicy = validateAccessPolicy(body);
-      if (typeof body.role !== 'string' || !/^[a-z][a-z_]{1,79}$/.test(body.role)) throw new Error('La identidad del permiso no pasó la validación del cliente.');
-      if(!Number.isSafeInteger(body.accessPolicyVersion)||body.accessPolicyVersion<0)throw new Error('La política de acceso no pasó la validación del cliente.');
-      return Object.freeze({role: body.role, capabilities, accessPolicy, accessPolicyVersion:body.accessPolicyVersion});
+    readCapabilitiesSnapshot() {
+      return readStaffCapabilitiesSnapshot(fetchImpl, agencyId);
     },
     async capabilities() {
       return validateCapabilities(await requestJson(fetchImpl, agencyId, '/v1/agency/my-capabilities'));
@@ -1400,18 +1391,25 @@ export function createStaffClaimsWorkspace({ fetchImpl = globalThis.fetch, agenc
       return validateCreatedClaim(body, payload);
     },
     async readProperties(clientId, cursor = null, options = {}) {
-      clientRelationInput(clientId,options,['status','limit']);if(cursor!==null&&!validText(cursor,500))throw new TypeError('Invalid relation cursor.');const {status='active',limit=100}=options;if(!['active','archived'].includes(status)||!Number.isInteger(limit)||limit<1||limit>100)throw new TypeError('Invalid relation status or limit.');
+      clientRelationInput(clientId,options,['status','limit']);if(cursor!==null&&!validText(cursor,500))throw new TypeError('Invalid relation cursor.');const {status,limit=100}=options;if(status!==undefined&&!['active','archived'].includes(status)||!Number.isInteger(limit)||limit<1||limit>100)throw new TypeError('Invalid relation status or limit.');
       if (!UUID.test(clientId || '')) throw new TypeError('A valid client ID is required.');
-      const query = new URLSearchParams({ clientId, limit: String(limit) }); if (cursor) query.set('cursor', cursor);if(status!=='active')query.set('status',status);
+      const query = new URLSearchParams({ clientId, limit: String(limit) }); if (cursor) query.set('cursor', cursor);if(status!==undefined)query.set('status',status);
       const body = await requestJson(fetchImpl, agencyId, `/v1/properties?${query}`);
       return validateCursorPage(body, (item) => validateProperty(item, clientId), (item) => ({ id: item.id, clientId: item.clientId, addressLine1: item.addressLine1, city: item.city, region: item.region, postalCode: item.postalCode, status: item.status, version: item.version }), 'propiedades');
     },
-    async readPolicies(clientId, cursor = null, options = {}) {
-      clientRelationInput(clientId,options,['status','limit']);if(cursor!==null&&!validText(cursor,500))throw new TypeError('Invalid relation cursor.');const {status='active',limit=100}=options;if(!['active','archived'].includes(status)||!Number.isInteger(limit)||limit<1||limit>100)throw new TypeError('Invalid relation status or limit.');
-      if (!UUID.test(clientId || '')) throw new TypeError('A valid client ID is required.');
-      const query = new URLSearchParams({ clientId, limit: String(limit) }); if (cursor) query.set('cursor', cursor);if(status!=='active')query.set('status',status);
-      const body = await requestJson(fetchImpl, agencyId, `/v1/policies?${query}`);
-      return validateCursorPage(body, (item) => validatePolicy(item, clientId), (item) => ({ id: item.id, clientId: item.clientId, propertyId: item.propertyId, carrierName: item.carrierName, effectiveDate: item.effectiveDate, expirationDate: item.expirationDate, status: item.status, version: item.version }), 'pólizas');
+    async readClaimPolicyLink(claimId,clientId){
+      if(!UUID.test(claimId)||!UUID.test(clientId))throw TypeError('Claim and client IDs are required.');
+      return projectClaimLink(await requestJson(fetchImpl,agencyId,'/v1/claims/'+claimId),claimId,clientId);
+    },
+    async readPolicies(clientId,cursor=null,options={}){
+      clientRelationInput(clientId,options,['status','limit','propertyId']);
+      const {status,limit=100,propertyId}=options;
+      if(cursor!==null&&!validText(cursor,500)||status!==undefined&&!['active','archived'].includes(status)||!Number.isInteger(limit)||limit<1||limit>100||
+        propertyId!==undefined&&!UUID.test(propertyId))throw TypeError('Invalid policy page filters.');
+      const query=new URLSearchParams({clientId,limit:String(limit)});if(cursor)query.set('cursor',cursor);
+      if(status!==undefined)query.set('status',status);if(propertyId!==undefined)query.set('propertyId',propertyId);
+      const body=await requestJson(fetchImpl,agencyId,'/v1/policies?'+query);
+      return validateCursorPage(body,item=>validatePolicy(item,clientId)&&(propertyId===undefined||item.propertyId===propertyId&&(!status||item.status===status)),projectClaimPolicy,'pólizas',limit);
     },
     async readMortgages(propertyId, { status = 'active', cursor = null, limit = 50 } = {}) {
       if (!UUID.test(propertyId || '')) throw new TypeError('A valid property ID is required.');
@@ -1715,7 +1713,19 @@ export function createStaffClaimsWorkspace({ fetchImpl = globalThis.fetch, agenc
         || body.scanStatus !== 'not_uploaded' || body.visibility !== 'internal') throw new Error('La respuesta de alta documental no pasó la validación del cliente.');
       return Object.freeze({ ...body });
     },
-    async uploadClaimDocumentContent(claimId, documentId, file, idempotencyKey = globalThis.crypto?.randomUUID?.(), signal = null) {
+    async readClaimDocumentContentUploadIntent(claimId, documentId, key, signal) {
+      const path = documentContentUploadIntentPath(claimId, documentId, key);
+      const body = await requestJson(fetchImpl, agencyId, path, { 'idempotency-key': key }, signal);
+      return projectDocumentContentUploadIntent(body, claimId, documentId);
+    },
+    async cancelClaimDocumentContentUploadIntent(claimId, documentId, key, signal) {
+      const path = documentContentUploadIntentPath(claimId, documentId, key);
+      const body = await requestMutation(fetchImpl, agencyId, path + '/cancel', {
+        method: 'POST', headers: { 'idempotency-key': key }, body: {}, entity: 'document', signal,
+      });
+      return projectDocumentContentUploadIntent(body, claimId, documentId);
+    },
+    async uploadClaimDocumentContent(claimId, documentId, file, idempotencyKey = globalThis.crypto?.randomUUID?.(), signal = null, reviewed = null) {
       if (!UUID.test(claimId || '') || !UUID.test(documentId || '') || !file || typeof file.name !== 'string'
         || !['application/pdf', 'image/jpeg', 'image/png'].includes(file.type) || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024
         || typeof file.arrayBuffer !== 'function') throw new TypeError('El archivo debe ser PDF, JPEG o PNG y no superar 10 MiB.');
@@ -1723,6 +1733,16 @@ export function createStaffClaimsWorkspace({ fetchImpl = globalThis.fetch, agenc
       if (signal !== null && (typeof signal !== 'object' || typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function')) throw new TypeError('A valid AbortSignal is required.');
       const headers = { accept: 'application/json', 'content-type': 'application/octet-stream', 'x-ocs-agency-id': agencyId,
         'x-ocs-file-media-type': file.type, 'idempotency-key': idempotencyKey };
+      if (reviewed !== null) {
+        if (!validateDocument(reviewed, {claimId}) || reviewed.id !== documentId
+          || !Number.isSafeInteger(reviewed.visibilityRevision) || reviewed.visibilityRevision < 1
+          || reviewed.fileName !== file.name || reviewed.mediaType !== file.type
+          || (reviewed.byteSize !== null && reviewed.byteSize !== file.size)
+          || reviewed.status !== 'metadata_only' || reviewed.scanStatus !== 'not_uploaded' || reviewed.visibility !== 'internal') {
+          throw new TypeError('The selected file must match the reviewed metadata.');
+        }
+        headers['if-match'] = `"${reviewed.version}-${reviewed.visibilityRevision}"`;
+      }
       const response = await fetchImpl(`/v1/claims/${encodeURIComponent(claimId)}/documents/${encodeURIComponent(documentId)}/content`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers, body: await file.arrayBuffer(), ...(signal ? { signal } : {}),
       });
@@ -1952,17 +1972,27 @@ export function createStaffClaimsWorkspace({ fetchImpl = globalThis.fetch, agenc
       if (!UUID.test(claimId || '')) throw new TypeError('A valid claim ID is required.');
       if (!Number.isSafeInteger(version) || version < 1) throw new TypeError('A current claim version is required.');
       if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new TypeError('Claim fields are required.');
-      if (Object.keys(fields).some((key) => !['lossType', 'lossDate', 'region'].includes(key))
-        || !LOSS_TYPES.has(fields.lossType) || !/^\d{4}-\d{2}-\d{2}$/.test(fields.lossDate) || !/^[A-Z]{2}$/.test(fields.region)) {
+      const policyOnly=closedClientRelationObject(fields,['policyId'])&&(fields.policyId===null||UUID.test(fields.policyId));
+      const holdersOnly=closedClientRelationObject(fields,['policyholderIds']);
+      const payload=holdersOnly?{policyholderIds:canonicalClaimHolderIds(fields.policyholderIds)}:fields;
+      if (!holdersOnly&&!policyOnly&&(Object.keys(fields).some((key) => !['lossType', 'lossDate', 'region'].includes(key))
+        || !LOSS_TYPES.has(fields.lossType) || !/^\d{4}-\d{2}-\d{2}$/.test(fields.lossDate) || !/^[A-Z]{2}$/.test(fields.region))) {
         throw new TypeError('Claim fields are invalid.');
       }
       if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 16 || idempotencyKey.length > 200) throw new TypeError('A valid idempotency key is required.');
       const body = await requestMutation(fetchImpl, agencyId, `/v1/claims/${encodeURIComponent(claimId)}`, {
         method: 'PATCH',
         headers: { 'if-match': `"${version}"`, 'idempotency-key': idempotencyKey },
-        body: fields,
+        body: payload,
       });
-      return validateClaimUpdate(body, claimId);
+      if(holdersOnly){
+        if(!closedClientRelationObject(body,['id','clientId','version','policyholderIds'],['claimNumber','propertyId','policyId','lossType','lossDate','region','stage','status','assigneeMembershipId','createdAt'])||
+          body.id!==claimId||!UUID.test(body.clientId)||!Number.isSafeInteger(body.version)||body.version!==version+1)throw Error('Invalid claim policyholder receipt.');
+        const ids=canonicalClaimHolderIds(body.policyholderIds);
+        if(ids.length!==payload.policyholderIds.length||ids.some((id,i)=>id!==payload.policyholderIds[i]))throw Error('Claim policyholder receipt mismatch.');
+        return Object.freeze({id:claimId,clientId:body.clientId,version:body.version,policyholderIds:ids});
+      }
+      return policyOnly?projectClaimLink(body,claimId):validateClaimUpdate(body,claimId);
     },
   });
 }

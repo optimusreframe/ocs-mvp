@@ -7,17 +7,31 @@ const blocked=()=>Object.assign(Error('Resolve the pending Claim command before 
 export function staffClaimCommandSession(context){
  if(!context.claimCommandOptions)return null;
  const auth=context.staffAuthSession.snapshot;if(auth.mode!=='workspace-unavailable')return null;
- let entry=sessions.get(auth);if(entry)return entry;
+ const claimId=context.staffClaimsDetail?.id??null;
+ let entry=sessions.get(auth);if(entry&&entry.claimId===claimId)return entry;
+ if(entry){entry.observer?.disconnect();entry.flow.dispose();entry.updateFlow.dispose();}
  const agency=auth.selectedAgency,values={agencyId:agency?.agencyId,membershipId:agency?.membershipId,role:agency?.role};
- const current=()=>context.staffAuthSession.snapshot===auth&&auth.mode==='workspace-unavailable'&&auth.selectedAgency===agency&&Object.entries(values).every(([k,v])=>agency[k]===v);
- const options={...context.claimCommandOptions,getContext:()=>context.staffAuthSession.snapshot,current};
- entry={current,flow:createClaimCommandFlow(options),updateFlow:createClaimUpdateFlow(options),clients:new WeakMap(),review:null,updateReview:null,waiting:false,confirm:null};
+ const actorCurrent=()=>context.staffAuthSession.snapshot===auth&&auth.mode==='workspace-unavailable'&&auth.selectedAgency===agency&&Object.entries(values).every(([k,v])=>agency[k]===v);
+ const current=()=>actorCurrent()&&(context.staffClaimsDetail?.id??null)===claimId&&sessions.get(auth)===entry;
+ const options={...context.claimCommandOptions,getContext:()=>context.staffAuthSession.snapshot,current,claimId};
+ entry={claimId,actorCurrent,current,flow:createClaimCommandFlow(options),updateFlow:createClaimUpdateFlow(options),clients:new WeakMap(),review:null,updateReview:null,waiting:false,confirm:null};
  entry.active=()=>entry.flow.pending()?{family:'command',flow:entry.flow}:entry.updateFlow.pending()?{family:'update',flow:entry.updateFlow}:null;
  sessions.set(auth,entry);return entry;
 }
 export const staffClaimCommandPending=context=>Boolean(staffClaimCommandSession(context)?.active());
 export function bindStaffClaimCommandClient(context,client){
  const entry=staffClaimCommandSession(context);if(!entry||!entry.current())throw blocked();
+ // The historical host caches one facade across navigation. Resolve its claim scope at invocation.
+ const original=entry;
+ function selected(method,args){
+  if(!original.actorCurrent())throw blocked();
+  const active=staffClaimCommandSession(context);if(!active?.current())throw blocked();
+  return selectedClient(context,client,active)[method](...args);
+ }
+ return Object.freeze(Object.fromEntries(Object.entries(client).map(([method,value])=>[method,typeof value!=='function'?value:
+   ['assign','transition','update'].includes(method)?async(...args)=>selected(method,args):(...args)=>selected(method,args)])));
+}
+function selectedClient(context,client,entry){
  const cached=entry.clients.get(client);if(cached)return cached;
  const nonce=key=>{if(key!==undefined)return key;if(entry.active())throw blocked();return globalThis.crypto.randomUUID()};
  async function write(kind,claimId,version,value,key,reason){

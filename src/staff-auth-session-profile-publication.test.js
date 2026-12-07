@@ -8,7 +8,7 @@ const json = (status,body) => ({ status,ok:status>=200&&status<300,json:async()=
 const deferred = () => { let resolve; const promise=new Promise(r=>{resolve=r}); return {promise,resolve}; };
 async function fixture(role='agency_admin') {
  const calls=[],hooks={},values=new Map();
- const client=createStaffAuthSession({storage:{getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},location:{assign(){}},fetchImpl:async path=>{calls.push(path);if(path==='/v1/auth/session')return json(200,{authenticated:true,purpose:'staff'});if(path==='/v1/auth/agencies?limit=100')return json(200,{items:[{...agency,role}],nextCursor:null});if(path==='/v1/agency/my-capabilities')return json(200,profileAccessCapabilities(role));if(path==='/v1/agency'){hooks.entered?.();return hooks.read?hooks.read():json(200,profile(1));}if(path==='/v1/auth/logout')return json(204);throw Error('Unexpected synthetic auth path');}});
+ const client=createStaffAuthSession({storage:{getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},location:{assign(){}},fetchImpl:async path=>{calls.push(path);if(path==='/v1/auth/session')return hooks.session?hooks.session():json(200,{authenticated:true,purpose:'staff'});if(path==='/v1/auth/agencies?limit=100')return json(200,{items:[{...agency,role}],nextCursor:null});if(path==='/v1/agency/my-capabilities')return json(200,profileAccessCapabilities(role));if(path==='/v1/agency'){hooks.entered?.();return hooks.read?hooks.read():json(200,profile(1));}if(path==='/v1/auth/logout')return hooks.logout?hooks.logout():json(204);throw Error('Unexpected synthetic auth path');}});
  await client.inspect();assert.equal(client.snapshot.mode,'workspace-unavailable');return{client,calls,hooks,owner:client.snapshot.selectedAgency};
 }
 test('current validated profile metadata updates header cache without IO or identity changes',async()=>{
@@ -49,3 +49,49 @@ test('signed out mode never accepts or clears profile metadata',async()=>{
 });
 
 test('canonical agency rename adopts newer verified presentation without replacing membership owner or accepting older labels',async()=>{const f=await fixture(),owner=f.owner,identities=f.client.snapshot.agencies;assert.equal(f.client.acceptSelectedAgencyProfile({...profile(2),displayName:'Synthetic renamed agency'},owner,()=>true),true);assert.equal(f.client.snapshot.selectedAgency,owner);assert.deepEqual(f.client.snapshot.agencies,identities);assert.equal(f.client.snapshot.agencyProfile.displayName,'Synthetic renamed agency');assert.equal(f.client.acceptSelectedAgencyProfile({...profile(2),displayName:'Conflicting same version'},owner,()=>true),false);assert.equal(f.client.acceptSelectedAgencyProfile(profile(1),owner,()=>true),false);assert.equal(f.client.snapshot.agencyProfile.displayName,'Synthetic renamed agency');});
+
+test('only verified profile publication and clearing retain portfolio snapshot continuity',async()=>{
+ const f=await fixture(),first=f.client.snapshot;
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(first,first),true);
+ assert.equal(f.client.acceptSelectedAgencyProfile(profile(2),f.owner,()=>true),true);
+ const published=f.client.snapshot;
+ assert.notEqual(published,first);
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(first,published),true);
+ assert.equal(f.client.clearSelectedAgencyProfile(f.owner,()=>true),true);
+ const cleared=f.client.snapshot;
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(published,cleared),true);
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(cleared,{...cleared}),false);
+ await f.client.inspect();
+ const renewed=f.client.snapshot;
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(cleared,renewed),false);
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(renewed,renewed),true);
+});
+
+test('session reinspection retires the old identity before its response arrives',async()=>{
+ const f=await fixture(),old=f.client.snapshot,waiting=deferred();
+ f.hooks.session=()=>waiting.promise;
+ const pending=f.client.inspect();
+ assert.equal(f.client.snapshot,old);
+ assert.equal(f.client.isCurrentIdentitySnapshot(old),false);
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(old,old),false);
+ assert.equal(f.client.acceptSelectedAgencyProfile(profile(2),f.owner,()=>true),false);
+ assert.equal(f.client.snapshot,old);
+ waiting.resolve(json(401,{}));
+ await pending;
+ assert.equal(f.client.snapshot.mode,'login-required');
+ assert.equal(f.client.isCurrentIdentitySnapshot(f.client.snapshot),true);
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(old,f.client.snapshot),false);
+});
+
+test('logout immediately retires the old identity while its request is pending',async()=>{
+ const f=await fixture(),old=f.client.snapshot,waiting=deferred();
+ f.hooks.logout=()=>waiting.promise;
+ const pending=f.client.logout();
+ assert.equal(f.client.snapshot,old);
+ assert.equal(f.client.isCurrentIdentitySnapshot(old),false);
+ assert.equal(f.client.sharesCurrentIdentitySnapshot(old,old),false);
+ waiting.resolve(json(204,{}));
+ assert.equal(await pending,true);
+ assert.equal(f.client.snapshot.mode,'login-required');
+ assert.equal(f.client.isCurrentIdentitySnapshot(f.client.snapshot),true);
+});

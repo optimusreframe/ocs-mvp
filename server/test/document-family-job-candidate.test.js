@@ -17,7 +17,19 @@ caseTest('Native signature refusal preserves attempt and consumption without sto
  const f=await setup(t);f.badTime();const first=await batch(f);assert.equal(f.io.remove,0);assert.equal(first.items[0].status,'reconciliation_required');const job=await f.repo.read({reservationId:f.request.reservationId});assert.equal(job.coverage.counts.attempt_started,1);const intent=job.coverage.entries[0].intentId;await batch(f,null,'reconcile');assert.equal(f.io.remove,0);assert.equal((await f.repo.read({reservationId:f.request.reservationId})).coverage.entries[0].intentId,intent);assert.equal((await read(f)).reservationState,'consumed');
 });
 caseTest('Native uncertain outcomes reconcile receipt after revoke via candidate without another CAS',async t=>{
- const f=await setup(t);f.uncertain();const a=await batch(f);await batch(f,a.cursor);assert.equal(f.io.remove,2);const c=await f.repo.read({reservationId:f.request.reservationId}),journal=await f.journal.journal({reservationId:f.request.reservationId,consumeEventId:c.coverage.consumeEventId});for(const i of journal.items)f.receipts.set(i.id,{intentId:i.id,storageKey:i.storageKey,objectVersion:i.objectVersion,contentSha256:i.contentSha256,byteSize:i.byteSize,deleted:true,receiptId:'synthetic-candidate-'+i.id,deletedAt:'2026-11-18T00:00:00.123456Z'});await f.consentRepo.revoke(f.requester,{documentId:f.document,requestId:f.consentRequestId,revocationId:randomUUID()});const r=await batch(f,null,'reconcile'),done=await batch(f,r.cursor,'reconcile');assert.equal(done.items[0].status,'known_receipts_complete');assert.equal(f.io.remove,2);assert.equal((await read(f)).physicalDeletionVerified,false);
+ const f=await setup(t);
+ f.uncertain();
+ let cursor=null;
+ for(const expectedRemovals of [1,2]){
+   const result=await batch(f,cursor);
+   const item=result.items[0];
+   assert.equal(item?.reservationId,f.request.reservationId,'The batch must visit the synthetic uncertain job');
+   assert.equal(item.status,'reconciliation_required','Each uncertain dispatch must produce a durable reconciliation state');
+   assert.equal(item.processed,1,'Each batch must process one original object');
+   assert.equal(f.io.remove,expectedRemovals,'Each distinct original object receives exactly one CAS');
+   cursor=result.cursor;
+ }
+ const c=await f.repo.read({reservationId:f.request.reservationId}),journal=await f.journal.journal({reservationId:f.request.reservationId,consumeEventId:c.coverage.consumeEventId});for(const i of journal.items)f.receipts.set(i.id,{intentId:i.id,storageKey:i.storageKey,objectVersion:i.objectVersion,contentSha256:i.contentSha256,byteSize:i.byteSize,deleted:true,receiptId:'synthetic-candidate-'+i.id,deletedAt:'2026-11-18T00:00:00.123456Z'});await f.consentRepo.revoke(f.requester,{documentId:f.document,requestId:f.consentRequestId,revocationId:randomUUID()});const r=await batch(f,null,'reconcile'),done=await batch(f,r.cursor,'reconcile');assert.equal(done.items[0].status,'known_receipts_complete');assert.equal(f.io.remove,2);assert.equal((await read(f)).physicalDeletionVerified,false);
 });
 caseTest('Native current runtime rejection and foreign deployment never acquire a new connection or effect',async t=>{
  const f=await setup(t),n=f.connections();await assert.rejects(f.candidate.readJob({reservationId:f.request.reservationId,runtimeLease:{...f.lease,deploymentId:randomUUID()}}),e=>e.code==='DOCUMENT_FAMILY_CANDIDATE_INVALID');f.retire();await assert.rejects(batch(f),e=>e.code==='DOCUMENT_FAMILY_CANDIDATE_RUNTIME_CHANGED');assert.equal(f.connections(),n);assert.equal(f.io.remove+f.io.receipt+f.io.inspect,0);

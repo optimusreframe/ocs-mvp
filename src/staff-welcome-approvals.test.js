@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const [view, client, styles, authView, server] = await Promise.all([
+const [view, client, styles, authView, server, dedicatedEntry, dedicatedAdapter] = await Promise.all([
   readFile(new URL('./staff-welcome-approvals.js', import.meta.url), 'utf8'),
   readFile(new URL('./staff-claims-workspace.js', import.meta.url), 'utf8'),
   readFile(new URL('./full-demo.css', import.meta.url), 'utf8'),
   readFile(new URL('./staff-auth-gate-view.js', import.meta.url), 'utf8'),
   readFile(new URL('../server/app.js', import.meta.url), 'utf8'),
+  readFile(new URL('./staff-entry.js', import.meta.url), 'utf8'),
+  readFile(new URL('./staff-entry-welcome-approvals.js', import.meta.url), 'utf8'),
 ]);
 
 test('authenticated agency home opens the tenant proposal queue', () => {
@@ -17,8 +19,22 @@ test('authenticated agency home opens the tenant proposal queue', () => {
   assert.match(authView, /context\.staffAuthGate\._welcomeApprovals\.mount\(mount\)/);
 });
 
+test('dedicated Staff opens only the current agency Claim-scoped Welcome category', () => {
+  assert.match(dedicatedEntry, /welcomeApprovalRead=snapshot\.role===selectedAgency\.role&&snapshot\.capabilities\.includes\('approvals\.read'\)\s*&&snapshot\.capabilities\.includes\('claims\.read'\)/);
+  assert.match(dedicatedEntry, /dataset\.staffWelcomeApprovalsOpen=''/);
+  assert.match(dedicatedAdapter, /fixedActionType: 'email_draft'/);
+  assert.match(dedicatedAdapter, /capabilities\.capabilities\.includes\('approvals\.read'\)/);
+  assert.match(dedicatedAdapter, /capabilities\.capabilities\.includes\('claims\.read'\)/);
+  assert.match(view, /fixedActionType\|\|actionType/);
+  assert.match(view, /!caps\.capabilities\.includes\('approvals\.read'\)\|\|\(fixedActionType==='email_draft'&&!caps\.capabilities\.includes\('claims\.read'\)\)/);
+  assert.match(view, /fixedActionType&&\(row\.actionType!==fixedActionType\|\|typeof row\.claimId!=='string'\|\|!row\.claimId\)/);
+  assert.match(view, /proposalScope\.dataset\.approvalProposalId=selected\.id/);
+  assert.match(view, /claimScope\.dataset\.approvalClaimId=selected\.claimId/);
+  assert.match(dedicatedEntry, /query: '', status: 'draft'/);
+});
+
 test('proposal queue supports type and status filters, search, pagination, loading, and retry', () => {
-  assert.match(view, /client\.listApprovals\(\{ status, actionType, q: query, cursor:/);
+  assert.match(view, /client\.listApprovals\(\{ status, actionType:fixedActionType\|\|actionType, q: query, cursor:/);
   assert.match(view, /Filtrar por estado/);
   assert.match(view, /Filtrar por tipo/);
   assert.match(view, /Título/);

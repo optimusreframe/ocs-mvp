@@ -10,4 +10,50 @@ test('Claim Tasks cannot be mistaken for direct Client Tasks and wrong-parent so
 test('Current source capabilities deny before record dispatch, including Mortgage-unrelated document permission loss',async()=>{for(const kind of['claim','task','document','claim_note','calendar_event']){const h=fixture();h.caps.length=0;await assert.rejects(openStaffClientRelatedSource(h.ctx,h.client,{clientId,kind,row:{id:kind==='claim'?claimId:id,claimId}},h.proof,h.options),e=>e.status===403);assert.deepEqual(h.calls.map(c=>c[0]),['caps'])}});
 test('Every awaited source boundary fences replaced snapshot/member/role/view/proof without opening a stale Claim',async()=>{for(const boundary of['caps','claim','child'])for(const change of['snapshot','member','role','view','proof']){const h=fixture(),gate=homeDeferred();h.client[boundary==='caps'?'readCapabilitiesSnapshot':boundary==='claim'?'read':'readNote']=()=>gate.promise;const task=openStaffClientRelatedSource(h.ctx,h.client,{clientId,kind:'claim_note',row:{id,claimId}},h.proof,h.options);await tick();if(change==='snapshot')h.ctx.staffAuthSession.snapshot={...h.auth};if(change==='member')h.auth.selectedAgency.membershipId=other;if(change==='role')h.auth.selectedAgency.role='accounting';if(change==='view')h.ctx.staffClaimsView='home';if(change==='proof')h.setOwner(false);gate.resolve(boundary==='caps'?{role:'adjuster',capabilities:h.caps}:boundary==='claim'?{id:claimId,clientId}:{id,claimId});assert.equal(await task,false);assert.ok(!h.calls.some(c=>c[0]==='open'))}});
 
-test('Client Directory entry fences role/member/agency/view or Snapshot replacement before resolving the session SDK',async()=>{const{openStaffClientDirectory}=await import('./staff-auth-gate-view.js');for(const change of['snapshot','role','member','agency','view']){const auth={mode:'workspace-unavailable',selectedAgency:{agencyId:clientId,membershipId:id,role:'adjuster'}},gate=homeDeferred();let renders=0;const ctx={staffAuthSession:{snapshot:auth},staffClaimsView:'home',staffClaimsClientForSession:()=>gate.promise,renderStaffAuthGate:()=>renders++};const opening=openStaffClientDirectory(ctx);if(change==='snapshot')ctx.staffAuthSession.snapshot={...auth};if(change==='role')auth.selectedAgency.role='accounting';if(change==='member')auth.selectedAgency.membershipId=other;if(change==='agency')auth.selectedAgency.agencyId=other;if(change==='view')ctx.staffClaimsView='detail';gate.resolve({});await opening;assert.equal(ctx.staffClientDirectory,undefined);assert.equal(renders,0)}});
+test('Client Directory entry fences Snapshot/role/member/agency/view changes and admits an unchanged bound identity',async()=>{
+ const{openStaffClientDirectory}=await import('./staff-auth-gate-view.js');
+ const create=()=>{
+  const agency={agencyId:clientId,membershipId:id,role:'adjuster'},auth={mode:'workspace-unavailable',selectedAgency:agency},identity=Object.freeze({}),snapshots=new WeakMap();let live=auth;snapshots.set(auth,identity);
+  const session={get snapshot(){return live},isCurrentIdentitySnapshot:value=>snapshots.get(value)===identity,sharesCurrentIdentitySnapshot:(left,right)=>snapshots.get(left)===identity&&snapshots.get(right)===identity,inspect:async()=>live};
+  const requested=homeDeferred(),gate=homeDeferred(),client={readClients:async()=>({items:[],nextCursor:null}),capabilities:async()=>['clients.read']};let renders=0;
+  const owner={current:()=>session.isCurrentIdentitySnapshot(auth)&&session.sharesCurrentIdentitySnapshot(auth,session.snapshot)&&session.snapshot.selectedAgency===agency&&agency.agencyId===clientId&&agency.membershipId===id&&agency.role==='adjuster'};
+  const context={staffAuthSession:session,staffClaimsView:'home',staffClaimsClientBindingForSession:async onBound=>{requested.resolve();const binding=await gate.promise;if(onBound(binding)===false)return null;return binding},renderStaffAuthGate:()=>renders++};
+  return{agency,auth,session,requested,gate,client,owner,context,get renders(){return renders},snapshot:value=>{live=value}};
+ };
+ const allowed=create(),allowedOpen=openStaffClientDirectory(allowed.context);await allowed.requested.promise;
+ allowed.gate.resolve({client:allowed.client,session:allowed.session,snapshot:allowed.auth,owner:allowed.owner});await allowedOpen;
+ assert.ok(allowed.context.staffClientDirectory,'an unchanged current identity mounts');assert.equal(allowed.renders,1);allowed.context.staffClientDirectory.dispose();
+ for(const change of['snapshot','role','member','agency','view']){
+  const h=create(),opening=openStaffClientDirectory(h.context);await h.requested.promise;
+  if(change==='snapshot')h.snapshot({...h.auth});if(change==='role')h.agency.role='accounting';if(change==='member')h.agency.membershipId=other;if(change==='agency')h.agency.agencyId=other;if(change==='view')h.context.staffClaimsView='detail';
+  h.gate.resolve({client:h.client,session:h.session,snapshot:h.auth,owner:h.owner});await opening;
+  assert.equal(h.context.staffClientDirectory,undefined,change);assert.equal(h.renders,0,change);
+ }
+});
+
+test('Client Directory binds and starts its first authorized read in the current profile snapshot',async()=>{
+ const{openStaffClientDirectory}=await import('./staff-auth-gate-view.js');
+ const agency=Object.freeze({agencyId:clientId,membershipId:id,role:'adjuster'}),identity=Object.freeze({}),snapshots=new WeakMap();
+ let current={mode:'workspace-unavailable',selectedAgency:agency,agencyProfile:null};snapshots.set(current,identity);
+ const session={get snapshot(){return current},isCurrentIdentitySnapshot:value=>snapshots.get(value)===identity,
+  sharesCurrentIdentitySnapshot:(left,right)=>snapshots.get(left)===identity&&snapshots.get(right)===identity,
+  publishProfile(){current={...current,agencyProfile:{displayName:'Synthetic agency'}};snapshots.set(current,identity)},inspect:async()=>current};
+ const bindingStarted=homeDeferred(),releaseSdk=homeDeferred(),staleReads=[],freshReads=[];let renders=0,mounting;
+ const clientFor=(boundSnapshot,reads)=>({
+  readCapabilitiesSnapshot:async()=>{assert.equal(session.snapshot,boundSnapshot,'capability read uses the exact snapshot bound to this SDK');reads.push('capabilities');return{role:'adjuster',capabilities:['clients.read'],accessPolicy:null}},
+  capabilities:async()=>['clients.read'],
+  readClients:async()=>{assert.equal(session.snapshot,boundSnapshot,'first Client read uses the exact snapshot bound to this SDK');reads.push('clients');return{items:[],nextCursor:null,customFieldColumns:[]}},
+ });
+ const auth=current,staleClient=clientFor(auth,staleReads),ctx={staffAuthSession:session,staffClaimsView:'home',renderStaffAuthGate(){renders++;if(ctx.staffClientDirectory)mounting=ctx.staffClientDirectory.mount(doc.body)},staffClaimsClientBindingForSession:async onBound=>{
+  const ownerSnapshot=current;bindingStarted.resolve(ownerSnapshot);await releaseSdk.promise;
+  const boundSnapshot=current,client=boundSnapshot===auth?staleClient:clientFor(boundSnapshot,freshReads),owner={current:()=>session.isCurrentIdentitySnapshot(ownerSnapshot)&&session.sharesCurrentIdentitySnapshot(ownerSnapshot,session.snapshot)};
+  const binding={client,session,snapshot:boundSnapshot,owner};if(onBound(binding)===false)return null;return binding;
+ }};
+ const doc=sourceDocument('en'),priorDocument=globalThis.document;globalThis.document=doc;
+ try{
+  const opening=openStaffClientDirectory(ctx);assert.equal(await bindingStarted.promise,auth);
+  session.publishProfile();releaseSdk.resolve();await opening;await mounting;
+  assert.ok(ctx.staffClientDirectory,ctx.staffClaimsError);assert.equal(ctx.staffClaimsView,'client-directory');assert.equal(renders,1);
+  assert.deepEqual(staleReads,[]);assert.deepEqual(freshReads,['capabilities','clients']);
+ }finally{ctx.staffClientDirectory?.dispose?.();globalThis.document=priorDocument}
+});

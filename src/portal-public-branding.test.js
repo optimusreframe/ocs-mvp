@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createPortalPublicBranding, validatePortalPublicBranding } from './portal-public-branding.js';
 import { updatePublicPortalBranding } from './portal-public-view.js';
+const portalCss = readFileSync(new URL('./portal-public.css', import.meta.url), 'utf8');
 const agencyId='d2321000-0000-4000-8000-000000000001',origin='https://ocs.example.invalid';
 const brand={agencyId,displayName:'Synthetic <em>agency</em>',brandColor:'#325577',version:1};
 const ok=body=>new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}});
@@ -15,4 +17,5 @@ test('stale public response cannot replace a newer brand even if transport ignor
 test('clear and dispose abort retirement and reject late completion',async()=>{const gate=deferred(),f=fixture([()=>gate.promise]);const old=f.client.read();f.client.clear();gate.resolve(ok(brand));await old;assert.equal(f.client.snapshot.branding,null);assert.ok(f.calls[0].init.signal.aborted);f.client.dispose();await f.client.read();assert.equal(f.calls.length,1)});
 test('cross-origin redirect or non-JSON body never becomes branding',async()=>{for(const response of [{status:200,redirected:true,url:origin+'/v1/auth/portal/branding',headers:new Headers({'content-type':'application/json'}),json:async()=>brand},{status:200,url:'https://foreign.invalid/',headers:new Headers({'content-type':'application/json'}),json:async()=>brand},new Response('{}',{headers:{'content-type':'text/html'}})]){const f=fixture([response]);await f.client.read();assert.equal(f.client.snapshot.status,'error')}});
 test('asynchronous header update touches no form, field values or focus',()=>{const name={textContent:'',hidden:true},field={value:'Synthetic typed Claim'},root={querySelector:selector=>{assert.equal(selector,'[data-portal-agency-name]');return name},replaceChildren(){throw Error('Must never rebuild form')}};updatePublicPortalBranding(root,brand);assert.equal(name.textContent,brand.displayName);assert.equal(name.hidden,false);assert.equal(field.value,'Synthetic typed Claim');updatePublicPortalBranding(root,null);assert.equal(name.hidden,true);assert.equal(name.textContent,'')});
+test('mobile Portal header reserves language-select width and lets long agency names wrap',()=>{const view=readFileSync(new URL('./portal-public-view.js',import.meta.url),'utf8');assert.match(view,/ocs-portal-language-control/);assert.match(portalCss,/ocs-portal-language-control\{flex:0 0 9rem;min-width:9rem;margin-left:auto\}/);assert.match(portalCss,/ocs-portal-agency-name[^}]*overflow-wrap:anywhere/);assert.match(portalCss,/ocs-portal-header\{align-items:flex-start;flex-wrap:wrap\}/)});
 for(const invalid of ['http://localhost','https://ocs.example.invalid/','https://user:secret@ocs.example.invalid'])test('branding refuses noncanonical origin '+invalid,()=>assert.throws(()=>createPortalPublicBranding({agencyId,origin:invalid})));

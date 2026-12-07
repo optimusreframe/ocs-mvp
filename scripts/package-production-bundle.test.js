@@ -89,6 +89,26 @@ async function graphFixture(t, source = "import './nested/api.js';") {
   return root;
 }
 
+test('Staff package combines the server with only the selected frontend under dist/', async t => {
+  const root = await graphFixture(t);
+  await mkdir(path.join(root, 'dist-staff'));
+  for (const name of ['index.html', 'staff.html']) {
+    await writeFile(path.join(root, 'dist-staff', name), '<title>Staff</title>');
+  }
+  await writeFile(path.join(root, 'dist/demo-only.js'), 'throw Error()');
+  const bundle = await createProductionBundle({ workspaceRoot: root, frontend: 'staff' });
+  const paths = bundle.manifest.files.map(file => file.path);
+  assert.ok(paths.includes('server/production-server.js'));
+  assert.ok(paths.includes('dist/staff.html'));
+  assert.ok(!paths.includes('dist/demo-only.js'));
+  assert.equal(await readFile(path.join(bundle.directory, 'dist/index.html'), 'utf8'), '<title>Staff</title>');
+  await assert.rejects(createProductionBundle({ workspaceRoot: root, frontend: '../unreviewed' }));
+  await writeFile(path.join(root, 'dist-staff/index.html'), '<title>Different root</title>');
+  await assert.rejects(createProductionBundle({ workspaceRoot: root, frontend: 'staff' }), /identical/);
+  await rm(path.join(root, 'dist-staff/staff.html'));
+  await assert.rejects(createProductionBundle({ workspaceRoot: root, frontend: 'staff' }), { code: 'ENOENT' });
+});
+
 function syntheticManifest() {
   const files = ['dist/index.html', 'package-lock.json', 'package.json', 'server/app.js', 'server/prepare-production-runtime.js', 'server/production-server.js', ...RELEASE_WORKER_MODULE_PATHS, ...RELEASE_RUNTIME_COMPONENT_MODULE_PATHS].sort()
     .map(path => ({ path, size: 0, sha256: createHash('sha256').update('').digest('hex') }));

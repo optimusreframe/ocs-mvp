@@ -1,3 +1,4 @@
+import { checkEndRecord, verifiedIdentities } from './claimwizard-export-coverage.js';
 import { createHash } from 'node:crypto';
 import {
   advanceEncryptedProviderCheckpoint,
@@ -39,10 +40,11 @@ function pageBytes(page) {
   return Buffer.from(serialized, 'utf8');
 }
 
-function validatePage(page) {
+function validatePage(page, source) {
   if (!page || typeof page !== 'object' || Array.isArray(page)
     || Object.getPrototypeOf(page) !== Object.prototype
-    || Object.keys(page).sort().join(',') !== 'cursorExpiresAt,items,nextCursor'
+    || !(Object.keys(page).sort().join(',') === 'cursorExpiresAt,items,nextCursor'
+      || (source === 'ClaimWizard' && Object.keys(page).sort().join(',') === 'cursorExpiresAt,exportEnd,items,nextCursor'))
     || !Array.isArray(page.items) || page.items.length > MAX_PAGE_ITEMS
     || typeof page.nextCursor !== 'string' || page.nextCursor.length < 1 || page.nextCursor.length > 4096
     || typeof page.cursorExpiresAt !== 'string' || !Number.isFinite(Date.parse(page.cursorExpiresAt))
@@ -166,6 +168,7 @@ export async function runProviderSyncPage({
   try {
     checkpoint = await readEncryptedProviderCheckpoint({ database, agencyId, source, keyRing });
   } catch { invalid(); }
+  if (checkpoint?.sealed) return Object.freeze({status:'stopped', processed:0});
   const current = new Date(now);
   if (!checkpoint || checkpoint.status !== 'ready' || !Number.isFinite(current.getTime())
     || new Date(checkpoint.cursorExpiresAt).getTime() <= current.getTime()) invalid();
@@ -201,7 +204,12 @@ export async function runProviderSyncPage({
       }
       throw error;
     }
-    projectedPage = validatePage(sourcePage);
+    projectedPage = validatePage(sourcePage, source);
+    if (Object.hasOwn(projectedPage, 'exportEnd')) {
+      checkEndRecord(projectedPage.exportEnd);
+      const end = projectedPage.exportEnd;
+      if (end.agencyId !== agencyId.toLowerCase() || end.generation !== checkpoint.snapshotGeneration || end.endCheckpoint !== checkpoint.version) invalid();
+    }
     // Validate the fixed OCS projection before opening a transaction; custom
     // mappings are then applied from the same cloned source page after loading
     // the tenant's current, RLS-scoped schema inside the transaction.
@@ -211,7 +219,7 @@ export async function runProviderSyncPage({
     const advanced = await database.withTenantTransaction(async (transaction) => {
       if (!transaction || typeof transaction.query !== 'function') invalid();
       const latest = await readEncryptedProviderCheckpoint({ database: transaction, agencyId, source, keyRing });
-      if (!latest || latest.version !== checkpoint.version || latest.cursor !== checkpoint.cursor || latest.status !== 'ready') invalid();
+      if (!latest || latest.sealed || latest.version !== checkpoint.version || latest.cursor !== checkpoint.cursor || latest.status !== 'ready') invalid();
       const fieldSchema = await loadProviderFieldSchema(transaction, agencyId.toLowerCase(), source);
       importRows = projectProviderImportRows(projectedPage.items, {
         customFieldMappings: fieldSchema.mappings,
@@ -225,12 +233,21 @@ export async function runProviderSyncPage({
         source,
         expectedVersion: checkpoint.version,
         snapshotGeneration: checkpoint.snapshotGeneration,
+        ...(projectedPage.exportEnd && {exportEnd: structuredClone(projectedPage.exportEnd)}),
         consumedCursor: checkpoint.cursor,
         pageKey,
         items: importRows,
         signal,
       }));
       if (signal?.aborted) invalid();
+      if (projectedPage.exportEnd) {
+        const end = projectedPage.exportEnd;
+        const stored = await transaction.query(`SELECT id FROM public.provider_import_review_proposals
+          WHERE agency_id=$1 AND source=$2 AND page_key=$3 AND export_end=$4::jsonb`,
+          [end.agencyId, source, pageKey, JSON.stringify(end)]);
+        if (stored.rowCount !== 1) invalid();
+        await verifiedIdentities(transaction, end);
+      }
       const advanced = await advanceEncryptedProviderCheckpoint({
         database: transaction,
         agencyId,

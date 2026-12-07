@@ -11,6 +11,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoRouteAccessDecision } from './demo-route-permissions.js';
 import { importSourceRows as loadImportSourceRows, previewSyntheticImport } from './import-studio-preview.js';
+import { renderStaffWelcomeTemplate } from './staff-welcome-template-view.js';
+import { sourceDocument } from './staff-document-source-test-fixture.js';
+import { sharedText } from './staff-shared-view-dom-fixture.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const html = fullDemoShellHtml;
@@ -785,7 +788,10 @@ test('template preview zoom toggles an explicit data state instead of inline sty
 test('shell styles are same-origin CSS and production CSP denies inline style blocks',()=>{
   assert.doesNotMatch(html,/<style\b/i);
   assert.match(html,/<link rel="stylesheet" href="\.\/src\/index-shell\.css">/);
-  const csp=readFileSync(resolve(root,'vite.config.js'),'utf8');
+  for (const config of ['vite.config.js', 'scripts/vite.staff.config.js']) {
+    assert.match(readFileSync(resolve(root,config),'utf8'),/plugins:\s*\[[^\]]*productionCspPlugin\(\)/);
+  }
+  const csp=readFileSync(resolve(root,'scripts/production-csp-plugin.js'),'utf8');
   assert.match(csp,/"style-src 'self' blob:"/);
   assert.match(csp,/"style-src-elem 'self' blob:"/);
   assert.match(csp,/"style-src-attr 'none'"/);
@@ -1509,12 +1515,69 @@ test('Claim preparation Client creation delegates to shared intake and its actor
 });
 
 test('agency Welcome delegates to scoped draft editor while retaining exact original PATCH retry contract',()=>{
- const editor=readFileSync(resolve(root,'src/staff-welcome-template-editor.js'),'utf8'),view=readFileSync(resolve(root,'src/staff-welcome-template-view.js'),'utf8');
+ const editor=readFileSync(resolve(root,'src/staff-welcome-template-editor.js'),'utf8');
  const save=demo.match(/async function saveStaffWelcomeTemplate\(\)[\s\S]*?\n\}/)?.[0]||'';
  assert.match(save,/saveStaffWelcomeTemplateEditor/);assert.match(save,/retryable:retryableMutationOutcome/);assert.match(save,/if\(!owner.current\(\)\)return/);
  assert.match(editor,/prepareWelcomeTemplateRetry\(pending,/);assert.match(editor,/if-match[^}]*retry\.version/);assert.match(editor,/idempotency-key':retry\.idempotencyKey/);assert.match(editor,/body:JSON\.stringify\(retry\.payload\)/);
  assert.match(editor,/readCapabilitiesSnapshot\(\)/);assert.match(editor,/caps\.capabilities\.includes\('claims.read'\)/);assert.match(editor,/caps\.capabilities\.includes\('approvals.write'\)/);
- assert.match(view,/pending\?'Reintentar guardado'/);assert.match(view,/input\.disabled=blocked/);assert.match(staffClaimCreateView,/renderStaffWelcomeTemplate/);
+ assert.match(staffClaimCreateView,/renderStaffWelcomeTemplate/);
+ const fields=['subject','body','subjectEs','bodyEs'],fieldAttributes=['data-staff-welcome-subject','data-staff-welcome-body','data-staff-welcome-subject-es','data-staff-welcome-body-es'];
+ const labels={es:['Asunto · inglés','Contenido · inglés','Asunto · español','Contenido · español'],en:['Subject · English','Content · English','Subject · Spanish','Content · Spanish']};
+ for(const [uiLanguage,retryLabel,retryNotice,readOnlyNotice] of [
+  ['es','Reintentar guardado','La respuesta pudo perderse. Reintenta para resolver el mismo guardado; la plantilla está bloqueada.','Acceso de solo lectura: se necesita approvals.write para cambiar esta plantilla.'],
+  ['en','Retry save','The response may have been lost. Retry to resolve the same save; the template is locked.','Read-only access: approvals.write is required to change this template.'],
+ ]){
+  const doc=sourceDocument(uiLanguage),owner={agencyId:'agency-a',actorId:'member-a',role:'agency_admin',current:()=>true};
+  const saved={subject:'Saved subject EN',body:'Saved body EN',subjectEs:'Asunto guardado ES',bodyEs:'Contenido guardado ES',version:3,externalServices:false};
+  const payload={subject:'Reviewed subject EN',body:'Reviewed body EN',subjectEs:'Asunto revisado ES',bodyEs:'Contenido revisado ES'};
+  let saves=0,refreshes=0;
+  const makeView=state=>{
+   const root=renderStaffWelcomeTemplate({document:doc,state,owner,save:()=>{saves++},refresh:()=>{refreshes++},render:()=>{},uiLanguage});
+   doc.body.append(root);
+   return root;
+  };
+  const retryState={welcomeTemplate:saved,welcomeCanWrite:true,welcomeLoading:false,welcomeSaving:false,welcomeRetry:{agencyId:owner.agencyId,actorId:owner.actorId,role:owner.role,version:3,payload},welcomeConflict:false,welcomeConflictReady:true,welcomeError:''};
+  const retryView=makeView(retryState),retryNodes=retryView.querySelectorAll('*');
+  const retryFields=fieldAttributes.map(attribute=>retryNodes.find(node=>node.getAttribute(attribute)!==null));
+  const actions=Object.fromEntries(retryNodes.filter(node=>node.dataset.staffWelcomeTemplateAction).map(node=>[node.dataset.staffWelcomeTemplateAction,node]));
+  assert.ok(retryFields.every(Boolean));
+  assert.deepEqual(retryFields.map(node=>node.getAttribute('aria-label')),labels[uiLanguage]);
+  assert.deepEqual(retryFields.map(node=>node.value),fields.map(key=>payload[key]));
+  assert.ok(retryFields.every(node=>node.disabled&&!node.readOnly),'A pending retry locks all reviewed fields.');
+  assert.equal(actions.save.textContent,retryLabel);
+  assert.equal(actions.save.disabled,false,'The retry action remains available.');
+  assert.equal(actions.refresh.disabled,true,'A fresh read cannot replace the pending retry.');
+  assert.ok(sharedText(retryView).includes(retryNotice));
+  actions.save.events.click();actions.refresh.events.click();
+  assert.equal(saves,1);assert.equal(refreshes,0,'The retry and disabled refresh controls keep their view bindings.');
+
+  const readOnlyState={welcomeTemplate:saved,welcomeCanWrite:false,welcomeLoading:false,welcomeSaving:false,welcomeRetry:null,welcomeConflict:false,welcomeConflictReady:true,welcomeError:''};
+  const readOnlyView=makeView(readOnlyState),readOnlyNodes=readOnlyView.querySelectorAll('*');
+  const readOnlyFields=fieldAttributes.map(attribute=>readOnlyNodes.find(node=>node.getAttribute(attribute)!==null));
+  const readOnlyActions=Object.fromEntries(readOnlyNodes.filter(node=>node.dataset.staffWelcomeTemplateAction).map(node=>[node.dataset.staffWelcomeTemplateAction,node]));
+  assert.ok(readOnlyFields.every(Boolean));
+  assert.deepEqual(readOnlyFields.map(node=>node.getAttribute('aria-label')),labels[uiLanguage]);
+  assert.deepEqual(readOnlyFields.map(node=>node.value),fields.map(key=>saved[key]));
+  assert.ok(readOnlyFields.every(node=>node.tagName==='textarea'&&!node.disabled&&node.readOnly&&node.tabIndex===0),
+   'Saved bilingual content stays keyboard-readable without granting editing.');
+  assert.ok(sharedText(readOnlyView).includes(readOnlyNotice));
+  assert.equal(readOnlyActions.save.disabled,true);
+  assert.equal(readOnlyActions.refresh.disabled,false);
+  readOnlyActions.save.events.click();readOnlyActions.refresh.events.click();
+  assert.equal(saves,1,'The disabled read-only save action cannot call the writer.');
+  assert.equal(refreshes,1,'The accessible read-only view still offers an explicit refresh.');
+ }
+});
+
+test('dedicated Staff role capabilities has its own authority-gated launcher beside the other admin surfaces', () => {
+  const entry = readFileSync(resolve(root, 'src/staff-entry.js'), 'utf8');
+  const adapter = readFileSync(resolve(root, 'src/staff-entry-role-capabilities-admin.js'), 'utf8');
+  assert.match(entry, /roleCapabilitiesManage=selectedAgency\.role==='agency_admin'&&snapshot\.role==='agency_admin'[\s\S]*?snapshot\.capabilities\.includes\('agency\.access\.manage'\)/);
+  assert.match(entry, /if\(roleCapabilitiesManage\)add\(t\('Roles y permisos','Role permissions'\),openRoleCapabilitiesAdmin\)\.dataset\.staffRoleCapabilitiesOpen=''/);
+  assert.match(entry, /if\(customFieldsManage\)add\(t\('Alcance y visibilidad','Access scope and visibility'\),openAccessPoliciesAdmin\)\.dataset\.staffAccessPoliciesOpen=''/);
+  assert.match(entry, /Plantilla de bienvenida · ES\/EN/);
+  assert.match(entry, /Logo y marca del Portal/);
+  assert.match(adapter, /requireAuthority\(\)[\s\S]*?client\[name\][\s\S]*?requireAuthority\(\)/);
 });
 
 test('Welcome template ownership binds preparation and authenticated actor rather than the selected Client',()=>{
@@ -3304,7 +3367,12 @@ test('deferred staff gate exposes every view dependency through live module-scop
 });
 
 test('late agency-scoped clients cannot survive a workspace reset or agency switch',()=>{
-  assert.match(demo,/const agencyId=staffAuthSession\.snapshot\.selectedAgency\.agencyId;[\s\S]*?const pending=staffClaimsClientPromise;const client=await pending;\s*if\(pending!==staffClaimsClientPromise\|\|staffAuthSession\.snapshot\.selectedAgency\?\.agencyId!==agencyId\)throw new Error\('La agencia activa cambió mientras se cargaba el espacio staff\.'\);\s*staffClaimsClient=bindStaffClaimCommandClient\(currentStaffAuthGateContext\(\),client\);return staffClaimsClient/);
+  assert.match(demo,/function captureStaffClaimsWorkspaceOwner\(\)\{[\s\S]*?if\(staffAuthSession!==session\)return false[\s\S]*?session\.isCurrentIdentitySnapshot\(snapshot\)===true[\s\S]*?session\.sharesCurrentIdentitySnapshot\(snapshot,liveSnapshot\)===true[\s\S]*?liveSnapshot\.selectedAgency===selectedAgency[\s\S]*?selectedAgency\.membershipId===membershipId[\s\S]*?selectedAgency\.role===role/);
+  assert.match(demo,/async function staffClaimsWorkspaceClientForSession\(current=\(\)=>true\)\{[\s\S]*?const owner=captureStaffClaimsWorkspaceOwner\(\)[\s\S]*?const pending=staffClaimsClientPromise;const client=await pending;\s*if\(pending!==staffClaimsClientPromise\|\|!owner\.current\(\)\|\|!current\(\)\)[\s\S]*?return Object\.freeze\(\{client,pending,owner\}\)/);
+  assert.match(demo,/async function staffClaimsClientBindingForSession\(onBound\)\{[\s\S]*?const snapshot=context\.staffAuthSession\.snapshot[\s\S]*?bindStaffClaimCommandClient\(context,workspace\.client\)[\s\S]*?if\(typeof onBound==='function'&&onBound\(binding\)===false\)return null[\s\S]*?staffClaimsClient=client;return binding/);
+  assert.match(demo,/async function staffClaimsClientForSession\(\)\{\s*return \(await staffClaimsClientBindingForSession\(\)\)\.client;\s*\}/);
+  assert.match(demo,/const workspace=await staffClaimsWorkspaceClientForSession\(current\),client=workspace\.client/);
+  assert.match(staffAuthGateView,/async function openStaffClientDirectory\(context\)[\s\S]*?await import\('\.\/staff-client-related-source\.js'\)[\s\S]*?context\.staffClaimsClientBindingForSession\(candidate=>\{[\s\S]*?candidate\.snapshot!==session\.snapshot\)return false[\s\S]*?createStaffClientDirectory\(\{client,role:mountedAuth\.selectedAgency\.role/);
   assert.match(demo,/function clearStaffClaimsWorkspace\(\{preservePersonalViews=false\}=\{\}\)\{[\s\S]*?staffClaimsClientPromise=null;[\s\S]*?staffClaimsClient=null;/);
 });
 

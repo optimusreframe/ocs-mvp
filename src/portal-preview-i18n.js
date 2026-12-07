@@ -1,3 +1,6 @@
+import {normalizePortalLanguage} from './portal-request-labels.js';
+import {translateStaffAccessPolicyText} from './staff-access-policy-i18n.js';
+export {normalizePortalLanguage,portalRequestCategoryLabel,portalRequestStatusDisplayLabel} from './portal-request-labels.js';
 import{refreshStaffSourceLanguage}from'./staff-source-language.js';
 import{refreshStaffClaimCreateLabels,localizeStaffClaimCreateTextNode,localizeStaffClaimCreateAttributes}from'./staff-claim-create-locale-binding.js';
 import {refreshStaffClaimColumnLabels} from './staff-claim-column-i18n.js';
@@ -959,6 +962,7 @@ const OPERATIONAL_UI_TRANSLATIONS = Object.freeze([
   ['OCS no confirmó la cuarentena sintética metadata-only.', 'OCS did not confirm the synthetic metadata-only quarantine.'],
   ['Abrir esta propuesta', 'Open this proposal'], ['Abrir esta revisión', 'Open this review'],
 ]);
+
 const CALENDAR_TEXT_TRANSLATIONS = Object.freeze({
   en: new Map([
     ['Evento guardado y auditado en la base local de demo.', 'Event saved and audited in the local demo database.'],
@@ -1165,33 +1169,6 @@ export function findPortalTranslationCollisions() {
   return collisions;
 }
 
-export function normalizePortalLanguage(language) {
-  return String(language || '').toLowerCase().startsWith('es') ? 'es' : 'en';
-}
-
-const PORTAL_REQUEST_CATEGORIES = Object.freeze({
-  general: Object.freeze({ es: 'Pregunta general', en: 'General question' }),
-  appointment: Object.freeze({ es: 'Cita', en: 'Appointment' }),
-  documents: Object.freeze({ es: 'Documentos', en: 'Documents' }),
-  other: Object.freeze({ es: 'Otra solicitud', en: 'Other request' }),
-});
-const PORTAL_REQUEST_STATUSES = Object.freeze({
-  new: Object.freeze({ es: 'Nueva', en: 'New' }),
-  in_review: Object.freeze({ es: 'En revisión', en: 'In review' }),
-  answered: Object.freeze({ es: 'Respondida', en: 'Answered' }),
-  closed: Object.freeze({ es: 'Cerrada', en: 'Closed' }),
-});
-
-export function portalRequestCategoryLabel(category, language) {
-  const labels = PORTAL_REQUEST_CATEGORIES[category];
-  return labels?.[normalizePortalLanguage(language)] || String(category || '');
-}
-
-export function portalRequestStatusDisplayLabel(status, language) {
-  const labels = PORTAL_REQUEST_STATUSES[status];
-  return labels?.[normalizePortalLanguage(language)] || String(status || '');
-}
-
 const PORTAL_MOBILE_TABS = new Set(['home', 'files', 'updates', 'support']);
 
 const CLAIM_DYNAMIC_LABELS = Object.freeze({
@@ -1295,6 +1272,8 @@ export function translatePortalPreviewText(value, language) {
 function translatePortalPreviewTextUncached(value, language) {
   const text = String(value ?? '');
   const normalized = normalizePortalLanguage(language);
+  const staffAccessPolicyText = translateStaffAccessPolicyText(text, normalized);
+  if (staffAccessPolicyText !== null) return staffAccessPolicyText;
   const clientPersonalViewText=translateClientPersonalViewText(text,normalized);if(clientPersonalViewText!==null)return clientPersonalViewText;
   const personalViewText=translatePersonalViewText(text,normalized);if(personalViewText!==null)return personalViewText;
   const taskInboxText=translateInboxRuntimeText(text,normalized);if(taskInboxText!==null)return taskInboxText;
@@ -1826,14 +1805,14 @@ function translatePortalPreviewTextUncached(value, language) {
   if (spanishRelationshipRestore && normalized === 'en') return `This will relink ${spanishRelationshipRestore[1]} to this claim after validating its current status. The action will be recorded; no external service will be contacted.`;
   const englishRelationshipRestore = text.match(/^This will relink (.+) to this claim after validating its current status\. The action will be recorded; no external service will be contacted\.$/);
   if (englishRelationshipRestore && normalized === 'es') return `Se volverá a vincular ${englishRelationshipRestore[1]} con este claim, tras validar su estado actual. La acción quedará registrada; no se contactará ningún servicio externo.`;
-  const spanishAccessPolicyPrompt = text.match(/^Guardar reglas de alcance y visibilidad para ([^?]+)\?\n\n([\s\S]*)\n\nEl servidor aplicará estos límites a las siguientes solicitudes\.$/);
-  if (spanishAccessPolicyPrompt && normalized === 'en') return `Save scope and visibility rules for ${spanishAccessPolicyPrompt[1]}?\n\n${spanishAccessPolicyPrompt[2]}\n\nThe server will enforce these limits on subsequent requests.`;
-  const englishAccessPolicyPrompt = text.match(/^Save scope and visibility rules for ([^?]+)\?\n\n([\s\S]*)\n\nThe server will enforce these limits on subsequent requests\.$/);
-  if (englishAccessPolicyPrompt && normalized === 'es') return `Guardar reglas de alcance y visibilidad para ${englishAccessPolicyPrompt[1]}?\n\n${englishAccessPolicyPrompt[2]}\n\nEl servidor aplicará estos límites a las siguientes solicitudes.`;
-  const spanishAccessPolicyRestore = text.match(/^Restaurar la versión (\d+) de ([^?]+)\? Se creará una nueva versión auditada y no se borrará la configuración actual\.$/);
-  if (spanishAccessPolicyRestore && normalized === 'en') return `Restore version ${spanishAccessPolicyRestore[1]} of ${spanishAccessPolicyRestore[2]}? A new audited version will be created, and the current settings will not be deleted.`;
-  const englishAccessPolicyRestore = text.match(/^Restore version (\d+) of ([^?]+)\? A new audited version will be created, and the current settings will not be deleted\.$/);
-  if (englishAccessPolicyRestore && normalized === 'es') return `Restaurar la versión ${englishAccessPolicyRestore[1]} de ${englishAccessPolicyRestore[2]}? Se creará una nueva versión auditada y no se borrará la configuración actual.`;
+  const legacySpanishAccessPolicyPrompt = text.match(/^Guardar reglas de alcance y visibilidad para ([^?]+)\?\n\n([\s\S]*)\n\nEl servidor aplicará estos límites a las siguientes solicitudes\.$/);
+  if (legacySpanishAccessPolicyPrompt && normalized === 'en') return `Save scope and visibility rules for ${legacySpanishAccessPolicyPrompt[1]}?\n\n${legacySpanishAccessPolicyPrompt[2]}\n\nThe server will enforce these limits on subsequent requests.`;
+  const legacyEnglishAccessPolicyPrompt = text.match(/^Save scope and visibility rules for ([^?]+)\?\n\n([\s\S]*)\n\nThe server will enforce these limits on subsequent requests\.$/);
+  if (legacyEnglishAccessPolicyPrompt && normalized === 'es') return `Guardar reglas de alcance y visibilidad para ${legacyEnglishAccessPolicyPrompt[1]}?\n\n${legacyEnglishAccessPolicyPrompt[2]}\n\nEl servidor aplicará estos límites a las siguientes solicitudes.`;
+  const legacySpanishAccessPolicyRestore = text.match(/^Restaurar la versión (\d+) de ([^?]+)\? Se creará una nueva versión auditada y no se borrará la configuración actual\.$/);
+  if (legacySpanishAccessPolicyRestore && normalized === 'en') return `Restore version ${legacySpanishAccessPolicyRestore[1]} of ${legacySpanishAccessPolicyRestore[2]}? A new audited version will be created, and the current settings will not be deleted.`;
+  const legacyEnglishAccessPolicyRestore = text.match(/^Restore version (\d+) of ([^?]+)\? A new audited version will be created, and the current settings will not be deleted\.$/);
+  if (legacyEnglishAccessPolicyRestore && normalized === 'es') return `Restaurar la versión ${legacyEnglishAccessPolicyRestore[1]} de ${legacyEnglishAccessPolicyRestore[2]}? Se creará una nueva versión auditada y no se borrará la configuración actual.`;
   const spanishCustomFieldStatus = text.match(/^¿Quieres (archivar|restaurar) “(.+?)”\? Los valores existentes se conservan\.$/);
   if (spanishCustomFieldStatus && normalized === 'en') return `Do you want to ${spanishCustomFieldStatus[1] === 'archivar' ? 'archive' : 'restore'} “${spanishCustomFieldStatus[2]}”? Existing values will be preserved.`;
   const englishCustomFieldStatus = text.match(/^Do you want to (archive|restore) “(.+?)”\? Existing values will be preserved\.$/);

@@ -3,7 +3,7 @@ import {projectCustomColumnCatalog,projectCustomColumnValues} from './staff-reco
 import {claimColumnText} from './staff-claim-column-i18n.js';
 import {STAFF_CLAIM_VIEW_COLUMNS,validateStaffClaimViewConfiguration} from '../packages/ocs-domain/src/staff-claim-views.js';
 import {captureStaffPortfolioAction} from './staff-portfolio-loader.js';
-import {captureStaffReadIdentity} from './staff-core-claim-loader.js';
+import {captureStaffPortfolioReadIdentity} from './staff-core-claim-loader.js';
 import {personalViewText} from './staff-personal-view-i18n.js';
 
 // This renderer consumes the authorized page only. It never sorts, paginates,
@@ -14,7 +14,7 @@ export function renderStaffPortfolioTable(context,document=globalThis.document){
  const notice=(key,error=false)=>{const p=document.createElement('p');p.textContent=text(key);p.setAttribute('role',error?'alert':'status');root.append(p);return root};
  if(context.staffClaimsLoading)return notice('tableLoading');
  if(context.staffClaimsError||context.staffClaimsPage?.error)return notice('tableReadError',true);
- const who=captureStaffReadIdentity(context);
+ const who=captureStaffPortfolioReadIdentity(context);
  if(!who||!context.staffCapabilitiesVerified||context.staffClaimsView!=='list'||context.staffClaimsPageReadIdentity&&!context.staffClaimsPageReadIdentity.current())return notice('tableUnavailable',true);
  const configured=context.staffClaimsColumns??STAFF_CLAIM_VIEW_COLUMNS;
  let columns,catalog;const page=context.staffClaimsPage;

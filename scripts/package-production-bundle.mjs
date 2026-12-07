@@ -116,10 +116,16 @@ function readinessCounts(report) {
 }
 
 
-export async function createProductionBundle({ workspaceRoot = defaultWorkspaceRoot } = {}) {
+export async function createProductionBundle({ workspaceRoot = defaultWorkspaceRoot, frontend = 'mixed' } = {}) {
   const root = path.resolve(workspaceRoot);
   const outputRoot = path.join(root, '.local-release');
-  const distRoot = path.join(root, 'dist');
+  if (!['mixed', 'staff'].includes(frontend)) throw new Error('Unknown frontend profile.');
+  const distRoot = path.join(root, frontend === 'staff' ? 'dist-staff' : 'dist');
+  function packagedPath(file) {
+    return (isWithin(distRoot, file)
+      ? path.join('dist', path.relative(distRoot, file))
+      : path.relative(root, file)).split(path.sep).join('/');
+  }
   const entrypoint = path.join(root, 'server/production-server.js');
   for (const required of [path.join(root, 'package.json'), path.join(root, 'package-lock.json'), path.join(distRoot, 'index.html'), entrypoint]) {
     try {
@@ -127,6 +133,14 @@ export async function createProductionBundle({ workspaceRoot = defaultWorkspaceR
       if (!info.isFile() || info.isSymbolicLink()) throw new Error();
     } catch {
       throw new Error(`Release bundle prerequisite is missing: ${path.relative(root, required)}.`);
+    }
+  }
+
+  if (frontend === 'staff') {
+    const explicit = path.join(distRoot, 'staff.html');
+    const info = await lstat(explicit);
+    if (!info.isFile() || info.isSymbolicLink() || !(await readFile(explicit)).equals(await readFile(path.join(distRoot, 'index.html')))) {
+      throw new Error('The Staff root and explicit entry must be identical regular documents.');
     }
   }
 
@@ -149,13 +163,13 @@ export async function createProductionBundle({ workspaceRoot = defaultWorkspaceR
   for (const file of await collectTree(distRoot, { filter: (relative) => staticFileExtensions.has(path.extname(relative).toLowerCase()) })) files.add(file);
 
   const orderedFiles = [...files].sort((a, b) => {
-    const left = path.relative(root, a).split(path.sep).join('/');
-    const right = path.relative(root, b).split(path.sep).join('/');
+    const left = packagedPath(a);
+    const right = packagedPath(b);
     return left < right ? -1 : left > right ? 1 : 0;
   });
   const inventory = [];
   for (const file of orderedFiles) {
-    const relativePath = path.relative(root, file).split(path.sep).join('/');
+    const relativePath = packagedPath(file);
     assertPackablePath(relativePath);
     const bytes = await readFile(file);
     inventory.push({ path: relativePath, size: bytes.length, sha256: sha256(bytes) });
@@ -203,7 +217,7 @@ export async function createProductionBundle({ workspaceRoot = defaultWorkspaceR
   const staging = await mkdtemp(path.join(outputRoot, '.staging-'));
   try {
     for (const file of orderedFiles) {
-      const relativePath = path.relative(root, file);
+      const relativePath = packagedPath(file);
       const destinationFile = path.join(staging, relativePath);
       await mkdir(path.dirname(destinationFile), { recursive: true });
       await copyFile(file, destinationFile);
@@ -220,7 +234,9 @@ export async function createProductionBundle({ workspaceRoot = defaultWorkspaceR
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    const result = await createProductionBundle();
+    const args = process.argv.slice(2);
+    if (args.length && !(args.length === 1 && args[0] === '--staff')) throw new Error('Unknown packaging option.');
+    const result = await createProductionBundle({ frontend: args.length ? 'staff' : 'mixed' });
     process.stdout.write(`Local release bundle ${result.manifest.bundleId}; files=${result.manifest.files.length}; deployment=${result.manifest.deploymentStatus}; composition=${result.manifest.productionCompositionRegistered ? 'registered' : 'empty'}\n`);
   } catch {
     process.stderr.write('Local release bundle was not created. Check build outputs and source inventory; no values were printed.\n');

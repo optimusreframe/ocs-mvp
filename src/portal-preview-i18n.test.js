@@ -1,4 +1,5 @@
 import {translateStaffClaimWorkflowText} from './staff-claim-workflow-i18n.js';
+import { translateStaffRoleCapabilityText } from './staff-role-capabilities-i18n.js';
 import { fullDemoShellHtml } from './full-demo-screen-shell-test-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -753,6 +754,19 @@ test('translates agency branding admin validation and keeps tenant label/version
   assert.equal(translatePortalPreviewText('Coastal Demo · settings version 9', 'es'), 'Coastal Demo · configuración versión 9');
 });
 
+test('role permission reconciliation copy has explicit Spanish and English pairs', () => {
+  for (const [spanish, english] of [
+    ['El acuse de la actualización no se confirmó. Se releerán los permisos vigentes y el historial. La coincidencia de valores no atribuye el cambio a este envío.', 'The update acknowledgement was not confirmed. Current permissions and history will be read again. Matching values do not attribute the change to this request.'],
+    ['El acuse de la restauración no se confirmó. Se releerán los permisos vigentes y el historial. La coincidencia de valores no atribuye el cambio a este envío.', 'The restore acknowledgement was not confirmed. Current permissions and history will be read again. Matching values do not attribute the change to this request.'],
+    ['El acuse sigue sin confirmarse. No repitas la operación. Se necesita releer los permisos y el historial actuales.', 'The acknowledgement remains unconfirmed. Do not repeat the operation. Current permissions and history must be read again.'],
+    ['El acuse sigue sin confirmarse. Los permisos y el historial actuales están cargados; no se atribuye el cambio a este envío. Revisa ambos antes de iniciar otra operación.', 'The acknowledgement remains unconfirmed. Current permissions and history are loaded; the change is not attributed to this request. Review both before starting another operation.'],
+    ['Permisos e historial vigentes consultados. No se repetirá este envío; revisa ambos antes de iniciar otro cambio.', 'Current permissions and history read. This request will not be repeated; review both before starting another change.'],
+  ]) {
+    assert.equal(translateStaffRoleCapabilityText(spanish, 'en'), english, spanish);
+    assert.equal(translateStaffRoleCapabilityText(english, 'es'), spanish, english);
+  }
+});
+
 test('static Spanish UI literals in the current authenticated admin surfaces have an English pair', async () => {
   const {translateStaffTaskRuntimeText}=await import('./staff-task-runtime-i18n.js');
   const files = [
@@ -801,6 +815,7 @@ test('static Spanish UI literals in the current authenticated admin surfaces hav
       && !['· hay más', 'Responsable: tú'].includes(value)
       && translatePortalPreviewText(value, 'en') === value
       && !(file==='./staff-auth-gate-view.js'&&translateStaffClaimWorkflowText(value,'en')&&translateStaffClaimWorkflowText(value,'en')!==value)
+      && !(file==='./staff-role-capabilities-admin.js'&&translateStaffRoleCapabilityText(value,'en')&&translateStaffRoleCapabilityText(value,'en')!==value)
       && !(['./staff-auth-gate-view.js','./staff-task-mutations.js','./staff-task-creation-journal.js','./staff-task-mutation-view.js','./staff-task-checklist-preflight.js','./staff-checklist-mutation-view.js','./staff-checklist-creation.js','./staff-checklist-creation-journal.js'].includes(file)&&translateStaffTaskRuntimeText(value,'en')&&translateStaffTaskRuntimeText(value,'en')!==value));
     assert.deepEqual(untranslated, [], `${file} contains untranslated Spanish UI literals`);
   }

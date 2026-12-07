@@ -1,3 +1,5 @@
+import { consumeStaffLoginReturn } from './staff-login-return.js';
+
 const publicPortal = !import.meta.env.DEV && window.location.hash === '#portal';
 const publicMitigation = !import.meta.env.DEV && window.location.hash === '#mitigation';
 
@@ -8,7 +10,9 @@ if (!import.meta.env.DEV) {
   });
 }
 
-if (publicMitigation) {
+if (consumeStaffLoginReturn(window, import.meta.env.BASE_URL)) {
+  window.location.replace(import.meta.env.BASE_URL + 'staff.html');
+} else if (publicMitigation) {
   document.title = 'OCS · Portal Mitigation';
   document.body.className = 'ocs-public-mitigation';
   const main = document.createElement('main');

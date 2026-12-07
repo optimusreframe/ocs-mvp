@@ -5,10 +5,8 @@ export { appendImportLineagePage, downloadImportLineageCsv, MAX_IMPORT_LINEAGE_E
 
 export { parseClaimImportCsv, projectClaimImportCsvRows };
 
-export const CLAIM_WIZARD_CSV_FILE_MAX_BYTES = 16 * 1024 * 1024;
-export const CLAIM_WIZARD_CSV_FILE_MAX_ROWS = 10_000;
-export const CLAIM_WIZARD_CSV_BATCH_ROWS = 100;
-export const CLAIM_WIZARD_CSV_BATCH_MAX_JSON_BYTES = 200 * 1024;
+import {planCsvBatches, CLAIM_WIZARD_CSV_FILE_MAX_BYTES, CLAIM_WIZARD_CSV_FILE_MAX_ROWS, CLAIM_WIZARD_CSV_BATCH_ROWS, CLAIM_WIZARD_CSV_BATCH_MAX_JSON_BYTES} from './import-csv-batches.js';
+export {CLAIM_WIZARD_CSV_FILE_MAX_BYTES, CLAIM_WIZARD_CSV_FILE_MAX_ROWS, CLAIM_WIZARD_CSV_BATCH_ROWS, CLAIM_WIZARD_CSV_BATCH_MAX_JSON_BYTES};
 
 import {suggestClaimWizardCsvMapping} from './import-csv-mapping.js';
 export {suggestClaimWizardCsvMapping};
@@ -102,16 +100,7 @@ export function mappedCsvFieldCount(mapping={},customFieldMapping={}) {
 }
 function correctedCsvRows(){return uploadedClaimWizardCsv.rows.map((row,index)=>Object.assign(Object.create(null),row,uploadedClaimWizardCsv.corrections[index]||{}))}
 export function claimWizardCsvBatchPlan(mapping={},customFieldMapping={}){
-  const rawRows=correctedCsvRows();if(!rawRows.length)return [];
-  const projected=projectClaimImportCsvRows(rawRows,mapping,customFieldMapping);const encoder=new TextEncoder();const batches=[];let start=0;let rows=[];let jsonBytes=2;
-  for(let index=0;index<projected.length;index++){
-    const rowBytes=encoder.encode(JSON.stringify(projected[index])).byteLength+(rows.length?1:0);
-    if(rowBytes+2>CLAIM_WIZARD_CSV_BATCH_MAX_JSON_BYTES)throw new Error(`La fila ${index+1} supera el límite seguro de un lote. Reduce los campos mapeados o corrige el valor.`);
-    if(rows.length&&(rows.length>=CLAIM_WIZARD_CSV_BATCH_ROWS||jsonBytes+rowBytes>CLAIM_WIZARD_CSV_BATCH_MAX_JSON_BYTES)){batches.push({start,end:index,rowCount:rows.length,projectedBytes:jsonBytes});start=index;rows=[];jsonBytes=2}
-    const nextRow=projected[index];const bytes=encoder.encode(JSON.stringify(nextRow)).byteLength+(rows.length?1:0);rows.push(nextRow);jsonBytes+=bytes;
-  }
-  if(rows.length)batches.push({start,end:projected.length,rowCount:rows.length,projectedBytes:jsonBytes});
-  return batches;
+  return planCsvBatches(correctedCsvRows(),mapping,customFieldMapping);
 }
 export function projectCsvRows(mapping, customFieldMapping, chunkIndex=0) {
   const batches=claimWizardCsvBatchPlan(mapping,customFieldMapping);if(!Number.isSafeInteger(chunkIndex)||chunkIndex<0||chunkIndex>=batches.length)throw new Error('El lote CSV seleccionado ya no existe.');

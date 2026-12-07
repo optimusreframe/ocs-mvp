@@ -1019,3 +1019,60 @@ test('bodyless Calendar cancellation reaches the HTTP handler while JSON reminde
  const client=createStaffClaimsWorkspace({agencyId,fetchImpl:async(url,options)=>{const r=await server.inject({url,method:options.method,headers:options.headers,payload:options.body});return{ok:r.statusCode<300,status:r.statusCode,json:async()=>r.json()}}});
  assert.equal((await client.cancelCalendarEvent(claimId,id,1,'synthetic-http-cancel-key')).status,'cancelled');assert.equal((await client.completeCalendarReminder(claimId,id,1,'synthetic-http-complete-key')).status,'completed');assert.equal(seen.length,2);assert.equal(seen[0].key,'synthetic-http-cancel-key');assert.equal(seen[0].version,'"1"');
 });
+
+test('first upload receipt binds the original key, claim and document on read and reviewed cancellation', async () => {
+  const documentId = 'abababab-abab-4bab-8bab-abababababab';
+  const artifactId = 'efefefef-efef-4fef-8fef-efefefefefef';
+  const key = 'claim-document-content-existing-key';
+  const signal = new AbortController().signal;
+  const calls = [];
+  let outcome = {claimId, documentId, state:'unknown', artifactId:null};
+  const client = createStaffClaimsWorkspace({agencyId, fetchImpl: async (url,options) => {
+    calls.push({url,options});
+    return json(200,outcome);
+  }});
+  assert.deepEqual(await client.readClaimDocumentContentUploadIntent(claimId,documentId,key,signal),outcome);
+  outcome={...outcome,state:'cancelled'};
+  assert.deepEqual(await client.cancelClaimDocumentContentUploadIntent(claimId,documentId,key,signal),outcome);
+  outcome={...outcome,state:'created',artifactId};
+  assert.deepEqual(await client.cancelClaimDocumentContentUploadIntent(claimId,documentId,key,signal),outcome);
+  const path='/v1/claims/'+claimId+'/documents/'+documentId+'/content-upload-intent';
+  for(const [i,{url,options}] of calls.entries()) {
+    assert.equal(url,i?path+'/cancel':path);
+    assert.equal(options.method??'GET',i?'POST':'GET');assert.equal(options.body,i?'{}':undefined);
+    assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
+    assert.equal(options.signal,signal);assert.equal(options.headers['idempotency-key'],key);
+    assert.equal(options.headers['x-ocs-agency-id'],agencyId);
+  }
+  for(const args of [[claimId,documentId,null],[claimId,documentId,'x'.repeat(129)],['bad',documentId,key],[claimId,'bad',key]]) {
+    await assert.rejects(()=>client.readClaimDocumentContentUploadIntent(...args), TypeError);
+    await assert.rejects(()=>client.cancelClaimDocumentContentUploadIntent(...args), TypeError);
+  }
+  assert.equal(calls.length,3);
+  for(const patch of [{claimId:documentId},{documentId:claimId},{state:'accepted'},{privateKey:'sensitive'},
+    {state:'unknown',artifactId},{state:'cancelled',artifactId},{state:'created',artifactId:null}]) {
+    outcome={claimId,documentId,state:'created',artifactId,...patch};
+    await assert.rejects(()=>client.readClaimDocumentContentUploadIntent(claimId,documentId,key),/Invalid document upload receipt/);
+  }
+});
+
+test('property and policy pages send the explicit status on every request and preserve unfiltered catalog reads',async()=>{
+  const calls=[];
+  const client=createStaffClaimsWorkspace({agencyId,fetchImpl:async path=>{
+    calls.push(new URL(path,'https://example.invalid'));return json(200,{items:[],nextCursor:null});
+  }});
+  for(const [method,resource] of [['readProperties','properties'],['readPolicies','policies']]){
+    await client[method](clientId);
+    assert.equal(calls.at(-1).searchParams.has('status'),false);
+    await client[method](clientId,'catalog-page-2',{limit:25});
+    assert.equal(calls.at(-1).searchParams.has('status'),false);
+    for(const status of ['active','archived']){
+      for(const cursor of [null,'filtered-page-2']){
+        await client[method](clientId,cursor,{status,limit:25});
+        const url=calls.at(-1);assert.equal(url.pathname,'/v1/'+resource);
+        assert.equal(url.searchParams.get('status'),status);assert.equal(url.searchParams.get('cursor'),cursor);
+        assert.equal(url.searchParams.get('clientId'),clientId);assert.equal(url.searchParams.get('limit'),'25');
+      }
+    }
+  }
+});

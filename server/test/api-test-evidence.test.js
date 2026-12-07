@@ -28,7 +28,7 @@ test('All known API evidence writers use the isolated helper without historical 
  const writers=[];
  for(const file of files){const source=await readFile(new URL(file,import.meta.url),'utf8');if(file==='api-test-evidence.test.js')continue;
   assert.doesNotMatch(source,/tasks\/evidence\/T\d+\//,file);
-  if(source.includes('apiTestEvidenceDirectory(')){writers.push(file);assert.match(source,/from ['"]\.\/api-test-evidence\.js['"]/,file);}
+  if(source.includes('apiTestEvidenceDirectory(')){writers.push(file);assert.match(source,/(?:\bfrom\s*['"]\.\/api-test-evidence\.js['"]|\bimport\(\s*['"]\.\/api-test-evidence\.js['"]\s*\))/,file);}
  }
  // Preserve the converted historical writers while allowing new isolated destinations.
  const historicalWriters=[

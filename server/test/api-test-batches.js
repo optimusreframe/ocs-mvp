@@ -17,11 +17,31 @@ export function planApiTestBatches(files,batchSize=DEFAULT_API_TEST_BATCH_SIZE){
 }
 export function createApiTestSummaryCollector({label,write}){
  const decoder=new StringDecoder('utf8'),summary={};let pending='',ended=false;
- function line(raw){const clean=stripVTControlCharacters(raw).trimEnd(),m=/^ℹ (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) (\d+(?:\.\d+)?)$/.exec(clean);
-  if(m){summary[m[1]]=Number(m[2]);write(`API batch ${label}: ${raw}\n`);}else write(raw+'\n');
+ const tapFields=['tests','suites','pass','fail','cancelled','skipped','todo','duration_ms'];
+ let tap=false, footerIndex=null, invalidFooter=false;
+ function line(raw){
+  const clean=stripVTControlCharacters(raw).trimEnd();
+  if(clean==='TAP version 13')tap=true;
+  if(tap && /^1\.\.\d+$/.test(clean)){
+   if(footerIndex!==null)invalidFooter=true;
+   footerIndex=0;
+  }else if(tap && footerIndex!==null && clean){
+   // Child diagnostics are TAP comments too. Only a complete top-level
+   // coordinator footer following its plan is eligible for aggregation.
+   const m=/^# (\w+) (\d+(?:\.\d+)?)$/.exec(clean);
+   if(!m || m[1]!==tapFields[footerIndex])invalidFooter=true;
+   else{
+    summary[m[1]]=Number(m[2]);footerIndex++;
+    write(`API batch ${label}: ${raw}\n`);return;
+   }
+  }else if(!tap){
+   const m=/^ℹ (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) (\d+(?:\.\d+)?)$/.exec(clean);
+   if(m){summary[m[1]]=Number(m[2]);write(`API batch ${label}: ${raw}\n`);return;}
+  }
+  write(raw+'\n');
  }
  function flush(){let n;while((n=pending.indexOf('\n'))>=0){line(pending.slice(0,n).replace(/\r$/,''));pending=pending.slice(n+1);}}
- return{push(chunk){assert.ok(!ended);pending+=decoder.write(chunk);flush();},finish(){if(!ended){pending+=decoder.end();flush();if(pending)line(pending);pending='';ended=true;}return{...summary};}};
+ return{push(chunk){assert.ok(!ended);pending+=decoder.write(chunk);flush();},finish(){if(!ended){pending+=decoder.end();flush();if(pending)line(pending);pending='';ended=true;}return tap && (invalidFooter || footerIndex!==tapFields.length) ? {} : {...summary};}};
 }
 function validSummary(value){
  if(!value||!fields.every(k=>Number.isSafeInteger(value[k])&&value[k]>=0))return false;

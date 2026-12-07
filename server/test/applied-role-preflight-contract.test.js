@@ -56,7 +56,7 @@ test('checksum drift precedes any role verification transaction', async t => {
   assert.ok(!calls.some(x => x.sql === 'BEGIN' || mutates(x.sql)));
 });
 
-test('all 19 applied descriptors are verified under one catalog lock before ledger DDL', async t => {
+test('all applied descriptors are verified under one catalog lock before ledger DDL', async t => {
   const { HISTORICAL_MIGRATION_ROLE_CATALOG: catalog } = await import('../db/historical-role-inspection.js');
   const files = {};
   for (const row of catalog) files[row.migration] = await readFile(new URL(`../db/migrations/${row.migration}`, import.meta.url), 'utf8');

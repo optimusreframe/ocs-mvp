@@ -1,5 +1,5 @@
 import {createDocumentFamilyInventorySnapshot as snapshot} from './document-family-retention-inventory.js';
-// Reviewed schema observations at migration475; grants and original facts are preserved, never deletion authority.
+// Reviewed schema observations through migration480; grants and original facts are preserved, never deletion authority.
 export const reviewedDocumentFamilyDispositionCatalog=snapshot({
   "foreignKeys": [
     {
@@ -746,6 +746,16 @@ export const reviewedDocumentFamilyDispositionCatalog=snapshot({
   ],
   "kind": "ocs-document-family-disposition-catalog-v1",
   "logicalColumns": [
+    {
+      "column": "artifact_id",
+      "table": "claim_document_content_upload_intents",
+      "type": "uuid"
+    },
+    {
+      "column": "document_id",
+      "table": "claim_document_content_upload_intents",
+      "type": "uuid"
+    },
     {
       "column": "document_id",
       "table": "claim_document_metadata_creation_receipts",

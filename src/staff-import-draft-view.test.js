@@ -12,3 +12,22 @@ test('Staff future closure review distinguishes future execution from past effec
 test('Staff role withdrawal on response hides all private rows and preserves marker without another POST',async t=>{const h=await setup(t);h.select();await h.click('review');h.f.hooks.write=()=>{h.f.setCaps([]);return{...summary({status:'draft',version:1,itemCount:1,decidedAt:null,decidedBy:null}),items:[]};};await h.click('confirm');assert.doesNotMatch(h.text(),/PRIVATE/);assert.match(h.text(),/Se ocultaron los datos/);assert.equal(h.f.map.size,1);});
 test('Staff disposed proposal view leaves old controls inert and drops a held created response',async t=>{const h=await setup(t);h.select();await h.click('review');const d=deferred();h.f.hooks.write=()=>d.promise;const old=h.control('confirm');old.events.click();for(let i=0;i<20&&!h.view.controller.journal.read().marker;i++)await flushShared();assert.ok(h.view.controller.journal.read().marker);h.view.dispose();d.resolve({...summary({status:'draft',version:1,itemCount:1,decidedAt:null,decidedBy:null}),items:[]});await flushShared();assert.equal(h.doc.body.children.length,0);old.events.click();assert.equal(h.f.calls.filter(x=>x[0]==='write').length,1);});
 test('Staff hidden proposal retires CSV/client search/review while pending metadata remains owned',async t=>{const h=await setup(t);h.select();await h.click('review');h.doc.hidden=true;h.doc.emit('visibilitychange');assert.doesNotMatch(h.text(),/PRIVATE/);assert.equal(h.view.controller.state.rows.length,0);assert.equal(h.control('confirm'),undefined);assert.match(h.text(),/retiraron al salir de la ventana/);});
+
+test('Selecting remaining new clients preserves existing choices, allows exclusions and still requires final review',async t=>{
+ const h=await setup(t);h.select('A','existing');
+ await h.click('select-remaining-new');
+ assert.equal(h.control('action-A').value,'existing');
+ assert.equal(h.control('action-B').value,'new');
+ assert.equal(h.control('review').disabled,true);
+ const checkbox=h.control('select-A');checkbox.checked=false;checkbox.events.change();
+ await h.click('review');
+ assert.deepEqual(h.view.controller.state.review.rows.map(item=>item.row.sourceRecordId),['B']);
+ assert.equal(h.f.calls.filter(r=>r[0]==='write').length,0);
+});
+test('Finishing can reopen explicit file review without sending another create',async t=>{
+ let opens=0;const h=await setup(t,{onOpenPreview:()=>opens++});
+ assert.equal(h.control('continue-file'),undefined);
+ h.select();await h.click('review');await h.click('confirm');await h.click('finish');
+ await h.click('continue-file');assert.equal(opens,1);
+ assert.equal(h.f.calls.filter(r=>r[0]==='write').length,1);
+});

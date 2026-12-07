@@ -65,7 +65,19 @@ export function createSharedViewController(host,{storage,nonce=()=>globalThis.cr
   },
   retryMutation(){if(!mutation)return Promise.resolve(false);const cmd=mutation;return run(async(sdk,valid)=>{const row=cmd.kind==='update'?await sdk.update(cmd.id,cmd.version,cmd.body,cmd.key):cmd.kind==='delete'?await sdk.remove(cmd.id,cmd.version,cmd.key):await sdk.revokeGrant(cmd.id,cmd.grantId,cmd.grantVersion,cmd.key);if(!valid()||mutation!==cmd)return;mutation=null;if(cmd.kind==='delete'){items=items.filter(v=>v.id!==cmd.id);resetSelection();message='deleted'}else if(cmd.kind==='update'){const fresh=await sdk.read(row.id);if(valid()){install(fresh);message='saved'}}else{message='revoked';await readGrants(sdk,valid)}});},
   reread(){if(!mutation||!allowed()||busy)return Promise.resolve(false);const id=mutation.id;mutation=null;resetSelection();return api.select(id)},
-  apply(){syncGeneration();if(!canRead()||!selected)return Promise.resolve(false);const id=selected.id;return run(async(sdk,valid)=>{const row=await sdk.read(id);if(!valid())return;await host.apply(row.configuration);if(valid()){install(row);message='applied'}});},
+  apply(){
+   syncGeneration();if(!canRead()||!selected)return Promise.resolve(false);
+   const id=selected.id;
+   return run(async(sdk,valid)=>{
+    const observed=await sdk.read(id);if(!valid())return;
+    const row=await sdk.read(id);if(!valid())return;
+    const changed=observed.id!==row.id||observed.access!==row.access||observed.version!==row.version
+      ||JSON.stringify(observed.configuration)!==JSON.stringify(row.configuration);
+    if(changed)throw Object.assign(Error('The shared view changed while it was being applied.'),{status:412});
+    await host.apply(row.configuration);
+    if(valid()){install(row);message='applied'}
+   });
+  },
   dispose(){alive=false;items=[];recipients=[];resetSelection();pubAttempt=null;grantAttempt=null;mutation=null;listeners.clear();for(const fn of disposals)fn();disposals.clear()}
  };
  return Object.freeze(api);

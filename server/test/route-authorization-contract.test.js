@@ -39,6 +39,21 @@ test('every idempotent API operation has an explicit response snapshot minimizer
   assert.deepEqual(unmatched, [], 'every new idempotent operation must explicitly select a minimized snapshot shape');
 });
 
+const importReadPermissions = ['agency.access.manage','clients.read','claims.read'];
+const importCreatePermissions = ['agency.access.manage','clients.write','claims.write'];
+
+async function importLineageProjection(source, route) {
+  assert.match(route.block, /if\(!importReadPermitted\(request,reply\)\)return;return readImportRecordPage\(request(?:,true)?\)/);
+  const reader = source.slice(source.indexOf('const readImportRecordPage='),source.indexOf('const importRecordQueryProperties='));
+  assert.match(reader, /return tx\(request,async db=>\{\s*if\(!await lockCurrentAgencyCapabilities\(db,request.actor,importReaderCapabilities\)\)throw fail\(403/);
+  assert.match(reader, /readImportLineageRows\(db,\{actor:request.actor,.*batchId:lineage\?request.query.batchId\?\?null:null,clientScopeSql\}\)/);
+  assert.match(source,/import \{[^}]*readImportLineageRows[^}]*\} from '.\/imports\/import-read-model.js'/);
+  const model = await readFile(new URL('../imports/import-read-model.js',import.meta.url),'utf8');
+  const projection = model.split('export async function readImportLineageRows')[1].split('export async function')[0];
+  assert.doesNotMatch(projection,/\b(?:INSERT INTO|UPDATE|DELETE FROM)\b/i);
+  return projection;
+}
+
 function apiRoutes(source) {
   const matches = [...source.matchAll(routePattern)];
   return matches.map((match, index) => {
@@ -47,6 +62,9 @@ function apiRoutes(source) {
     const block = source.slice(start, end);
     const permissions = [...new Set([
       ...[...block.matchAll(/requirePermission\(request\s*,\s*reply\s*,\s*['"]([^'"]+)/g)].map((item) => item[1]),
+      ...(block.includes('if(!importReadPermitted(request,reply))return;') ? importReadPermissions : []),
+      ...(block.includes("if(!['agency.access.manage','clients.read','claims.read'].every(cap=>requirePermission(request,reply,cap)))return;") ? importReadPermissions : []),
+      ...(block.includes("if(!importBatchCapabilities('import-batch.create').every(cap=>requirePermission(request,reply,cap)))return;") ? importCreatePermissions : []),
       ...(block.includes('requireAttachmentQuarantineAdmin(request,reply') ? ['agency.access.manage'] : []),
       ...(block.includes('requireIntegrationAdmin(request,reply') ? ['agency.access.manage'] : []),
       ...(block.includes('familyAdmin(request,reply') ? ['agency.access.manage'] : []),
@@ -59,9 +77,12 @@ test('every tenant business route matches its reviewed capability matrix entry',
   const [source, rawManifest] = await Promise.all([readFile(appPath, 'utf8'), readFile(routeCapabilityManifestPath, 'utf8')]);
   const manifest = JSON.parse(rawManifest);
   assert.equal(manifest.source, 'server/app.js');
-  assert.equal(manifest.scope, 'agency business API routes; direct route-level requirePermission guards');
-  assert.equal(manifest.routeCount, 504, 'review the capability inventory when business routes are added or removed');
+  assert.equal(manifest.scope, 'agency business API routes; direct and verified delegated route capability guards');
+  assert.equal(manifest.routeCount, 526, 'review the capability inventory when business routes are added or removed');
 
+  assert.ok(source.includes("const importReaderCapabilities=['agency.access.manage','clients.read','claims.read'];"));
+  assert.match(source,/const importReadPermitted=\(request,reply\)=>importReaderCapabilities.every\(capability=>requirePermission\(request,reply,capability\)\);/);
+  assert.match(source,/const importBatchCapabilities=operation=>operation==='import-batch.create'\|\|operation==='provider-import-review.convert'\?\['agency.access.manage','clients.write','claims.write'\]/);
   const actual = apiRoutes(source)
     .filter(({ path }) => path.startsWith('/v1/')
       && !path.startsWith('/v1/auth/')
@@ -83,6 +104,7 @@ test('default role × route matrix models the conditional routes explicitly', as
   const multiCapabilityRoutes = manifest.routes.filter(({ capabilities }) => capabilities.length > 1);
   const conditionalRoutes = manifest.conditionalRoutes ?? [];
   assert.deepEqual(conditionalRoutes, [
+{"method":"get","path":"/v1/import-center/claimwizard-export-absences","condition":"Active staff membership and current Mortgage visibility for the active agency. Both terminal manifests and the current head are verified on each page.","baselineAccess":"agency.access.manage AND claims.read AND clients.read AND Mortgage visibility","apiTests":["worker commits the terminal receipt and cursor together and a fresh reader recovers both generations"]},
 ...logoContextConditionalRoutes,
 ...partnerIntentConditionalRoutes,
 ...shareIntentConditionalRoutes,
@@ -97,6 +119,8 @@ test('default role × route matrix models the conditional routes explicitly', as
 ...familyReviewConditionalRoutes,
 ...humanFamilyConditionalRoutes,
 {"method":"get","path":"/v1/claims/:claimId/documents/:documentId/versions/:artifactId/content","condition":"current Claim/Client/Document and historical snapshot classification/Mortgage; internal active parent; exact artifact terminal clean and verified private bytes under class/object locks; never current fallback","baselineAccess":"documents.read without documents.write, claims.read or clients.read","apiTests":["Historical snapshot classification/Mortgage and current parent authority are checked independently with read-only permissions"]},
+{"method":"get","path":"/v1/claims/:claimId/documents/:documentId/content-upload-intent","condition":"Current document and historical artifact permissions, same claim, agency, actor and membership as the first upload","baselineAccess":"claims.read AND documents.read","apiTests":["first upload receipt after a lost HTTP 201 and purged snapshot identifies the exact original after replacement"]},
+{"method":"post","path":"/v1/claims/:claimId/documents/:documentId/content-upload-intent/cancel","condition":"Current document read and write permissions, the original membership and nonce lock; a prior admitted upload retains its original artifact","baselineAccess":"claims.read AND documents.read AND documents.write","apiTests":["a reviewed future fence blocks the late original POST while leaving a fresh nonce free to upload"]},
 {"method":"get","path":"/v1/claims/:claimId/documents/:documentId/version-creation-intent","condition":"current documents.read and visible Claim/Client/Document plus immutable snapshot classification/Mortgage; owned durable version nonce; unknown is not proof of no historical commit","baselineAccess":"documents.read without documents.write, claims.read or clients.read","apiTests":["Read authority survives write revocation for version outcomes while cancel and replay require current writes"]},
 {"method":"post","path":"/v1/claims/:claimId/documents/:documentId/version-creation-intent/cancel","condition":"current documents.read/write and visible current parent/snapshot; same nonce lock as writer, committed receipt wins; future barrier never removes bytes or undoes an admitted artifact","baselineAccess":"documents.read AND documents.write without claims.read or clients.read","apiTests":["Unknown version intent is read-only and a durable future fence blocks late byte submission"]},
 {"method":"post","path":"/v1/claims/:claimId/documents/:documentId/versions","condition":"current documents.read/write and visible Claim/Client/Document classification/Mortgage; internal prior bytes and exact If-Match; explicit publication revocation and archive restore; fresh artifact quarantine and durable actor nonce","baselineAccess":"documents.read AND documents.write without claims.read or clients.read","apiTests":["Document-only scoped capabilities allow version intake while foreign and unknown parent probes stay hidden"]},
@@ -337,7 +361,7 @@ test('default role × route matrix models the conditional routes explicitly', as
     {"method":"get","path":"/v1/tasks/agency-creation-intent","condition":"current actor and agency nonce; current Tasks read scope; only parentless Task proofs; unknown never confirms no historical commit","baselineAccess":"tasks.read without claims.read or clients.read","apiTests":["Agency Task creation outcomes and fences use only current Tasks capabilities"]},
     {"method":"post","path":"/v1/tasks/agency-creation-intent/cancel","condition":"current actor and agency nonce; current Tasks read/write; parentless committed receipt is not cancelled; unknown future submission is durably fenced","baselineAccess":"tasks.read AND tasks.write without claims.read or clients.read","apiTests":["Agency Task creation outcomes and fences use only current Tasks capabilities"]},
   ].sort((left, right) => `${left.method} ${left.path}`.localeCompare(`${right.method} ${right.path}`)), 'document each route-level conditional guard and the least-privileged baseline request variant');
-  assert.equal(multiCapabilityRoutes.length, 175, 'review all multi-guard routes when the direct guard inventory changes');
+  assert.equal(multiCapabilityRoutes.length, 195, 'review all multi-guard routes when the direct guard inventory changes');
 
   const roleNames = ['agency_admin', 'adjuster', 'assistant', 'accounting'];
   const matrix = Object.fromEntries(roleNames.map((role) => [
@@ -360,10 +384,10 @@ test('default role × route matrix models the conditional routes explicitly', as
   ]));
 
   assert.deepEqual(Object.fromEntries(Object.entries(matrix).map(([role, routes]) => [role, routes.length])), {
-    agency_admin: 504,
-    adjuster: 248,
-    assistant: 233,
-    accounting: 43,
+    agency_admin: 526,
+    adjuster: 250,
+    assistant: 235,
+    accounting: 45,
   }, 'review default route access whenever a route or baseline capability changes');
   assert.deepEqual(matrix.accounting, [
     'GET /v1/policies/:policyId/carrier-link',
@@ -392,6 +416,8 @@ test('default role × route matrix models the conditional routes explicitly', as
     'GET /v1/clients/:clientId/mortgages',
     'GET /v1/finance/claim-options',
     'GET /v1/finance/source-rows',
+    'GET /v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind',
+    'POST /v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind/cancel',
     'GET /v1/policies',
     'GET /v1/policies/:policyId',
     'GET /v1/properties',
@@ -414,13 +440,15 @@ test('default role × route matrix models the conditional routes explicitly', as
     'DELETE /v1/finance/source-rows/:sourceRowId/annotation',
     'GET /v1/finance/claim-options',
     'GET /v1/finance/source-rows',
+    'GET /v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind',
+    'POST /v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind/cancel',
     'PUT /v1/finance/source-rows/:sourceRowId/annotation',
   ]);
   assert.equal(matrix.adjuster.some((route) => route.includes('/finance/')), false);
   assert.equal(matrix.assistant.some((route) => route.includes('/finance/')), false);
 
   // Conditional Client recovery evidence is a focused API file, executed by the same isolated runner.
-  const [source, apiTestSource] = await Promise.all([readFile(appPath, 'utf8'), Promise.all([readFile(apiTestPath, 'utf8'),readFile(new URL('./mitigation-request-write-intent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./mitigation-partner-write-intent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./mitigation-share-write-intent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./mitigation-share-admission-http.test.js',import.meta.url),'utf8'),readFile(new URL('./staff-mitigation-directory-http.test.js',import.meta.url),'utf8'),readFile(new URL('./policy-apply-carrier-selection-http.test.js',import.meta.url),'utf8'),readFile(new URL('./policy-carrier-binding-http.test.js',import.meta.url),'utf8'),readFile(new URL('./carrier-catalog-http.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-review-http.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-consent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-discovery.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-job-status.test.js',import.meta.url),'utf8'), readFile(new URL('./document-version-content-http.test.js', import.meta.url),'utf8'), readFile(new URL('./document-version-intent-http.test.js', import.meta.url),'utf8'), readFile(new URL('./document-version-intake-http.test.js', import.meta.url),'utf8'), readFile(new URL('./support-update-durability-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./agency-task-creation-recovery-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./task-write-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./policy-draft-write-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./client-creation-durable-recovery.test.js', import.meta.url), 'utf8'), readFile(new URL('./policy-source-upload-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./policy-extraction-create-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./staff-shared-view-read-api.test.js', import.meta.url), 'utf8'), readFile(new URL('./staff-shared-view-publish-api.test.js', import.meta.url), 'utf8'), readFile(new URL('./staff-shared-view-mutations-api.test.js', import.meta.url), 'utf8'),readFile(new URL('./staff-client-asset-history-http.test.js',import.meta.url),'utf8')]).then(parts => parts.join('\n'))]);
+  const [source, apiTestSource] = await Promise.all([readFile(appPath, 'utf8'), Promise.all([readFile(apiTestPath, 'utf8'),readFile(new URL('./claimwizard-export-end-worker.test.js',import.meta.url),'utf8'),readFile(new URL('./claim-document-content-upload-intent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./mitigation-request-write-intent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./mitigation-partner-write-intent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./mitigation-share-write-intent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./mitigation-share-admission-http.test.js',import.meta.url),'utf8'),readFile(new URL('./staff-mitigation-directory-http.test.js',import.meta.url),'utf8'),readFile(new URL('./policy-apply-carrier-selection-http.test.js',import.meta.url),'utf8'),readFile(new URL('./policy-carrier-binding-http.test.js',import.meta.url),'utf8'),readFile(new URL('./carrier-catalog-http.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-review-http.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-consent-http.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-discovery.test.js',import.meta.url),'utf8'),readFile(new URL('./document-family-job-status.test.js',import.meta.url),'utf8'), readFile(new URL('./document-version-content-http.test.js', import.meta.url),'utf8'), readFile(new URL('./document-version-intent-http.test.js', import.meta.url),'utf8'), readFile(new URL('./document-version-intake-http.test.js', import.meta.url),'utf8'), readFile(new URL('./support-update-durability-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./agency-task-creation-recovery-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./task-write-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./policy-draft-write-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./client-creation-durable-recovery.test.js', import.meta.url), 'utf8'), readFile(new URL('./policy-source-upload-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./policy-extraction-create-intent-http.test.js', import.meta.url), 'utf8'), readFile(new URL('./staff-shared-view-read-api.test.js', import.meta.url), 'utf8'), readFile(new URL('./staff-shared-view-publish-api.test.js', import.meta.url), 'utf8'), readFile(new URL('./staff-shared-view-mutations-api.test.js', import.meta.url), 'utf8'),readFile(new URL('./staff-client-asset-history-http.test.js',import.meta.url),'utf8')]).then(parts => parts.join('\n'))]);
   const routes = apiRoutes(source);
   const customFields = routes.find(({ method, path }) => method === 'get' && path === '/v1/agency/custom-fields');
   assert.match(customFields?.block ?? '', /request\.query\.entityType==='client'&&!requirePermission\(request,reply,'clients\.read'\)/);
@@ -747,7 +775,7 @@ test('import preview and proposal lifecycle document response shapes and concurr
 test('every API route has a reviewed auth category and business routes require a capability', async () => {
   const source = await readFile(appPath, 'utf8');
   const routes = apiRoutes(source);
-  assert.equal(routes.length, 550, 'review the expected route count when adding or removing API routes');
+  assert.equal(routes.length, 573, 'review the expected route count when adding or removing API routes');
 
   const publicRoutes = routes.filter(({ path }) => ['/healthz','/livez'].includes(path) || path.startsWith('/v1/auth/'));
   const portalRoutes = routes.filter(({ path }) => path.startsWith('/v1/portal/'));
@@ -764,7 +792,7 @@ test('every API route has a reviewed auth category and business routes require a
   assert.equal(publicRoutes.length, 17, 'liveness, readiness, and auth routes are explicit public/auth flows');
   const logoRoute=publicRoutes.find(({path})=>path==='/v1/auth/portal/branding/logo');assert.ok(logoRoute);assert.match(logoRoute.block,/runtime!=='production'/);assert.match(logoRoute.block,/agencyId:tenantAgencyId/);assert.match(logoRoute.block,/app_read_public_agency_logo\(\)/);assert.match(logoRoute.block,/readVerifiedAgencyLogoContent/);assert.match(logoRoute.block,/expected!==null/);
   const brandingRoute=publicRoutes.find(({path})=>path==='/v1/auth/portal/branding');assert.ok(brandingRoute);assert.match(brandingRoute.block,/runtime!=='production'/);assert.match(brandingRoute.block,/agencyId:tenantAgencyId/);assert.match(brandingRoute.block,/display_name AS/);assert.doesNotMatch(brandingRoute.block,/SELECT \*|contact_email|legal_name|policyholders|clients/);
-  assert.equal(portalRoutes.length, 7, 'portal routes use policyholder identity and linked-claim scope');
+  assert.equal(portalRoutes.length, 8, 'portal routes use policyholder identity and linked-claim scope');
   assert.equal(mitigationRoutes.length, 9, 'Mitigation routes use partner identity and explicit share scope');
   assert.equal(selfCapabilities.length, 1, 'the actor may read only their own effective capabilities');
   assert.equal(platformRoutes.length, 12, 'global platform identity, two-person key registration, operator management, and support requests have dedicated, separately guarded routes');
@@ -1308,10 +1336,31 @@ test('calendar event responses validate bounded tenant-scoped records at runtime
 test('business write routes use idempotency or version checks; import preview stays read-only', async () => {
   const source = await readFile(appPath, 'utf8');
   const writeMethods = new Set(['post', 'put', 'patch', 'delete']);
-  const writeRoutes = apiRoutes(source).filter(({ method, path }) => writeMethods.has(method)
+  const routes = apiRoutes(source);
+  const writeRoutes = routes.filter(({ method, path }) => writeMethods.has(method)
     && path.startsWith('/v1/')
     && !path.startsWith('/v1/auth/'));
   const readOnlyBusinessPosts = new Set(['/v1/import-center/preview','/v1/import-center/batches/reconcile','/v1/mitigation/claims/:claimId/request-recovery-scopes']);
+  const correctionPut=writeRoutes.find(route=>route.method==='put'&&route.path==='/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction');
+  assert.match(correctionPut.block,/targetBatchVersion:\{type:'integer',minimum:1\}/);
+  assert.match(correctionPut.block,/exceptionCorrection\(request,reply,true\)/);
+  const correctionRepository=await readFile(new URL('../imports/provider-exception-correction.js',import.meta.url),'utf8');
+  assert.match(correctionRepository,/pg_advisory_xact_lock[\s\S]*decision.targetBatchVersion!==receipt.targetBatchVersion/);
+  assert.match(correctionRepository,/FROM public.import_batches WHERE agency_id=\$1 AND id=\$2 FOR SHARE[\s\S]*target.batchVersion!==decision.targetBatchVersion[\s\S]*appliedOrdinal[\s\S]*INSERT INTO public.provider_import_exception_corrections/);
+  const exceptionPut=writeRoutes.find(route=>route.method==='put'&&route.path==='/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception');
+  assert.match(exceptionPut.block,/body:exceptionSchemas.command/);
+  assert.match(exceptionPut.block,/reviewException\(request,reply,true\)/);
+  const exceptionRepository=await readFile(new URL('../imports/provider-review-exception.js',import.meta.url),'utf8');
+  assert.match(exceptionRepository,/pg_advisory_xact_lock/);
+  assert.match(exceptionRepository,/provider-import-review:[\s\S]*SELECT \$\{projection\}[\s\S]*command\[key\]!==items\[0\]\[key\]/);
+  assert.match(exceptionRepository,/app_lock_claimwizard_conversion_generation[\s\S]*ocs-provider-import-mapping:[\s\S]*runPreview\(db,request,'ClaimWizard',rows\)[\s\S]*INSERT INTO public.provider_import_review_exceptions/);
+  const resolutionPut=writeRoutes.find(route=>route.method==='put'&&route.path==='/v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution');
+  assert.match(resolutionPut.block,/targetBatchVersion:\{type:'integer',minimum:1\}/);
+  assert.match(resolutionPut.block,/rowResolution\(request,reply,true\)/);
+  const resolutionRepository=await readFile(new URL('../imports/provider-row-resolution.js',import.meta.url),'utf8');
+  assert.match(resolutionRepository,/pg_advisory_xact_lock[\s\S]*historicalReceipt\(db,agencyId,origin.proposalId,origin.rowNumber\)/);
+  assert.match(resolutionRepository,/decision.targetBatchVersion!==saved.targetBatchVersion/);
+  assert.match(resolutionRepository,/FROM public.import_batches WHERE agency_id=\$1 AND id=\$2 FOR SHARE[\s\S]*target.batchVersion!==decision.targetBatchVersion[\s\S]*INSERT INTO public.provider_import_row_resolutions/);
   const supportUpdateFence=writeRoutes.find(r=>r.method==='post'&&r.path==='/v1/support-tickets/:ticketId/update-write-intent/cancel');
   assert.ok(supportUpdateFence);assert.match(supportUpdateFence.block,/headers:supportCreationIntentHeaders/);assert.match(supportUpdateFence.block,/resolveSupportUpdateWriteIntent\(request,request.body,true\)/);
   const supportUpdateResolver=source.slice(source.indexOf('  async function resolveSupportUpdateWriteIntent('),source.indexOf("  app.get('/v1/support-tickets/:ticketId/update-write-intent'"));
@@ -1322,6 +1371,13 @@ test('business write routes use idempotency or version checks; import preview st
   for(const route of commentWrites){assert.match(route.block,/headers:supportCreationIntentHeaders/);assert.match(route.block,/supportComments\.(create|outcome)/);}
   const metadataFence=writeRoutes.find(r=>r.method==='post'&&r.path==='/v1/claims/:claimId/document-creation-intent/cancel');assert.ok(metadataFence);assert.match(metadataFence.block,/headers:documentMetadataIntentHeaders/);assert.match(metadataFence.block,/resolveDocumentMetadataCreationIntent/);
   const metadataResolver=source.slice(source.indexOf('  async function resolveDocumentMetadataCreationIntent('),source.indexOf("  app.get('/v1/claims/:claimId/document-creation-intent'"));assert.match(metadataResolver,/request.headers\['idempotency-key'\]/);assert.match(metadataResolver,/pg_advisory_xact_lock/);assert.match(metadataResolver,/document\.metadata\.create:\$\{keyHash\}/);
+  const uploadFence=writeRoutes.find(r=>r.method==='post'&&r.path==='/v1/claims/:claimId/documents/:documentId/content-upload-intent/cancel');
+  assert.ok(uploadFence);
+  assert.match(uploadFence.block,/headers:documentMetadataIntentHeaders/);
+  assert.match(uploadFence.block,/firstUploadIntent\(request,reply,true\)/);
+  const uploadResolver=source.slice(source.indexOf('  async function firstUploadIntent('),source.indexOf("  app.get('/v1/claims/:claimId/documents/:documentId/content-upload-intent'"));
+  assert.match(uploadResolver,/pg_advisory_xact_lock[\s\S]+document\.content\.receive:[\s\S]+authorizeDocumentVersionIntent[\s\S]+readFirstUploadIntent/);
+  assert.match(uploadResolver,/verifyFirstUploadIntent[\s\S]+if\(!cancel\)[\s\S]+retainFirstUploadOutcome/);
   const versionFence=writeRoutes.find(r=>r.method==='post'&&r.path==='/v1/claims/:claimId/documents/:documentId/version-creation-intent/cancel');assert.ok(versionFence);assert.match(versionFence.block,/headers:documentMetadataIntentHeaders/);assert.match(versionFence.block,/resolveDocumentVersionCreationIntent/);
   const versionResolver=source.slice(source.indexOf('  async function resolveDocumentVersionCreationIntent('),source.indexOf("  app.get('/v1/claims/:claimId/documents/:documentId/version-creation-intent'"));assert.match(versionResolver,/document\.version\.receive:\$\{keyHash\}/);assert.ok(versionResolver.indexOf('pg_advisory_xact_lock')<versionResolver.indexOf('authorizeDocumentVersionIntent'));assert.match(versionResolver,/document_version_receive_receipts[\s\S]*?artifactId:artifact.id/);assert.match(versionResolver,/document_version_creation_cancellations/);assert.doesNotMatch(versionResolver,/privateStorageAdapter|UPDATE documents|DELETE FROM/);
 
@@ -1357,7 +1413,43 @@ test('business write routes use idempotency or version checks; import preview st
   const publicationService=await readFile(new URL('../mitigation-document-publications.js',import.meta.url),'utf8');
   for(const r of partnerDocumentWrites){assert.match(r.block,/headers:partnerDocumentSchemas.headers/);assert.match(r.block,/partnerDocuments\.(set|outcome)\(/);}
   assert.match(publicationService,/pg_advisory_xact_lock/);assert.match(publicationService,/mitigation_document_write_intents/);assert.match(publicationService,/spent.requestHash!==requestHash/);assert.match(publicationService,/spent.state==='cancelled'/);assert.match(publicationService,/sameReference\(spent,request,ref\)/);assert.match(publicationService,/await seal\(db,request,keyHash,ref,'committed',requestHash\)/);assert.match(publicationService,/original document command is fenced/);
-  const uncontrolled = writeRoutes.filter(({ block, path }) => !readOnlyBusinessPosts.has(path) && !partnerDocumentWrites.some(r=>r.path===path)
+  assert.match(source,/resolveImportCreation=createImportBatchCreationResolver\(\{tx,audit,fail,authorize:async\(db,request,cancel\)=>\{const required=cancel\?importBatchCapabilities\('import-batch.create'\):\['agency.access.manage','clients.read','claims.read'\];if\(!await lockCurrentAgencyCapabilities\(db,request.actor,required\)\)throw fail\(403/);
+  assert.match(source,/resolveFinanceAnnotationIntent=createFinanceAnnotationWriteIntentResolver\(\{tx,authorize:authorizeFinanceAnnotationIntent,audit,fail\}\)/);
+  const financeAuthority = source.slice(source.indexOf('async function authorizeFinanceAnnotationIntent('),source.indexOf('async function validateFinanceAnnotationReplay('));
+  assert.match(financeAuthority,/if\(!await lockCurrentAgencyCapability\(db,request.actor,'finance.reconcile'\)\)throw fail\(403/);
+  assert.match(financeAuthority,/FROM finance_source_rows WHERE agency_id=\$1 AND id=\$2',\[request.actor.agencyId,sourceRowId\]\)/);
+  assert.match(financeAuthority,/if\(!source\)throw fail\(404/);
+  const verifiedIntentFences = new Set();
+  for (const [path,schemas,resolver,module,seal] of [
+    ['/v1/import-center/batch-creation-intent/cancel','importCreationSchemas','resolveImportCreation','../imports/import-batch-creation-intent.js','sealImportBatchCreationIntent'],
+    ['/v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind/cancel','financeIntentSchemas','resolveFinanceAnnotationIntent','../finance-annotation-write-intent.js','sealFinanceAnnotationWriteIntent'],
+  ]) {
+    const fence = writeRoutes.find(route=>route.method==='post' && route.path===path);
+    assert.ok(fence, path);
+    assert.ok(fence.block.includes('headers:'+schemas+'.headers'));
+    assert.ok(fence.block.includes('return '+resolver+'(request,request.body,true)'));
+    const lookup = routes.find(r=>r.method==='get' && r.path===path.slice(0,-'/cancel'.length));
+    assert.ok(lookup.block.includes('return '+resolver+'(request,request.query)'));
+    const service = await readFile(new URL(module,import.meta.url),'utf8');
+    assert.match(service,/WHERE agency_id=\$1 AND actor_id=\$2 AND (?:kind=\$3 AND key_hash=\$4|key_hash=\$3)/);
+    assert.match(service,/ownerMembershipId!==actor.membershipId/);
+    assert.match(service,/required:\['idempotency-key'\]/);
+    assert.match(service,/key=request.headers\['idempotency-key'\]/);
+    assert.match(service,/return tx\(request,async db=>\{[\s\S]*?pg_advisory_xact_lock[\s\S]*?request.actor.agencyId.*request.actor.id.*keyHash[\s\S]*?await authorize\(db,request,/);
+    assert.match(service,/if\(!cancel\)return outcome\('unknown'\);/);
+    assert.ok(service.includes('await '+seal+"(db,request.actor,") && service.includes("state:'cancelled'"));
+    verifiedIntentFences.add(fence);
+  }
+  const conversionFence=writeRoutes.find(route=>route.method==='post' && route.path==='/v1/import-center/provider-sync-proposals/:proposalId/conversion-intent/cancel');
+  assert.ok(conversionFence?.block.includes('headers:reviewedSchemas.headers'));
+  assert.ok(conversionFence.block.includes("reviewedConversion(db,request,'cancel')"));
+  const conversion=await readFile(new URL('../imports/reviewed-provider-conversion.js',import.meta.url),'utf8');
+  assert.ok(conversion.includes("hash(request.headers['idempotency-key'])"));
+  assert.ok(conversion.includes("await lock(db,[actor.agencyId,actor.id,actor.membershipId,'provider-reviewed-convert',keyHash"));
+  assert.ok(conversion.includes("await readImportBatchCreationIntent(db,actor,fenceHash)"));
+  assert.ok(conversion.includes("await sealImportBatchCreationIntent(db,actor,{keyHash:fenceHash,source:'ClaimWizard',state:'cancelled'})"));
+  verifiedIntentFences.add(conversionFence);
+  const uncontrolled = writeRoutes.filter(route => !verifiedIntentFences.has(route)).filter(({ block, path }) => !readOnlyBusinessPosts.has(path) && !partnerDocumentWrites.some(r=>r.path===path)
     && !(path===externalCreationFence.path&&/resolveMitigationCreation\(request,true\)/.test(block))
     && !(path===requestFence.path&&/resolveMitigationRequestIntent\(request,request.body,true\)/.test(block))
     && !publicationRoutes.some(r=>r.path===path)
@@ -1367,6 +1459,10 @@ test('business write routes use idempotency or version checks; import preview st
     && !(path===profileFence.path&&/resolveAgencyProfileIntent\(request,request.body,true\)/.test(block))
     && !consentCommands.some(r=>r.path===path)
     && !(path===metadataFence.path&&/resolveDocumentMetadataCreationIntent/.test(block))
+    && !(path===correctionPut.path && /exceptionCorrection\(request,reply,true\)/.test(block))
+    && !(path===exceptionPut.path && /reviewException\(request,reply,true\)/.test(block))
+    && !(path===resolutionPut.path && /rowResolution\(request,reply,true\)/.test(block))
+    && !(path===uploadFence.path&&/firstUploadIntent\(request,reply,true\)/.test(block))
     && !(path===versionFence.path&&/resolveDocumentVersionCreationIntent/.test(block))
     && path !== '/v1/platform/operators'
     && path !== '/v1/platform/contact-challenge-key-requests'
@@ -1853,11 +1949,21 @@ test('financial source mirror stays read-only while reconciliation writes local 
     'delete /v1/finance/source-rows/:sourceRowId/annotation',
     'get /v1/finance/claim-options',
     'get /v1/finance/source-rows',
+    'get /v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind',
+    'post /v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind/cancel',
     'put /v1/finance/source-rows/:sourceRowId/annotation',
   ]);
   const sourceRows = routes.find(({ method, path }) => method === 'get' && path === '/v1/finance/source-rows');
   assert.ok(sourceRows.permissions.includes('finance.read'));
-  assert.match(sourceRows.block, /sr\.agency_id=\$1/);
+  const financeReader = await readFile(new URL('../finance-read-context.js',import.meta.url),'utf8');
+  assert.match(source,/import \{readFinanceContextPage,[^}]*\} from '.\/finance-read-context.js'/);
+  assert.match(sourceRows.block,/tx\(request,async db=>\{\s*if\(!await lockCurrentAgencyCapability\(db,request.actor,'finance.read'\)\)throw fail\(403[\s\S]*?return readFinanceContextPage\(db,\{agencyId:request.actor.agencyId,/);
+  assert.match(financeReader,/FROM finance_source_rows sr[\s\S]*?WHERE sr\.agency_id=\$1/);
+  assert.doesNotMatch(financeReader,/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+[\w."]+/i);
+  for (const route of routes.filter(r=>r.path.includes('annotation-write-intents'))) {
+    assert.deepEqual(route.permissions,['finance.reconcile']);
+    assert.ok(route.block.includes(route.method==='get'?'resolveFinanceAnnotationIntent(request,request.query)':'resolveFinanceAnnotationIntent(request,request.body,true)'));
+  }
   assert.match(sourceRows.block, /financeSourceRowProjection/);
   assert.doesNotMatch(sourceRows.block, /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+finance_source_rows\b/i);
   assert.match(source, /true AS "isSynthetic",false AS "externalServices"/,
@@ -1892,7 +1998,7 @@ test('operational queues preserve tenant and claim scope in their read projectio
     const route = routes.find((item) => item.method === method && item.path === path);
     assert.ok(route, `${method.toUpperCase()} ${path} remains registered`);
     assert.ok(route.permissions.includes(permission), `${method.toUpperCase()} ${path} requires ${permission}`);
-    assert.match(route.block, predicate, `${method.toUpperCase()} ${path} preserves tenant/claim scope`);
+    assert.match(path==='/v1/import-center/records' ? await importLineageProjection(source,route) : route.block, predicate, `${method.toUpperCase()} ${path} preserves tenant/claim scope`);
   }
   const taskActivity = routes.find(({ method, path }) => method === 'get' && path === '/v1/tasks/:taskId/activity');
   assert.ok(taskActivity.permissions.includes('activity.read'));
@@ -1949,7 +2055,7 @@ test('import lineage redacts reversed customer references and snapshots from ope
     assert.match(route.block, new RegExp(`requireImportCapabilities\\(db,request,'${operation}'\\)`),
       `${method.toUpperCase()} ${path} holds current import capabilities for its transaction`);
   }
-  for (const [method,path] of [['post','/v1/import-center/preview'],['get','/v1/import-center/records'],['get','/v1/import-center/batches/:batchId/reversal-preview']]) {
+  for (const [method,path] of [['post','/v1/import-center/preview'],['get','/v1/import-center/batches/:batchId/reversal-preview']]) {
     const route=routes.find((item)=>item.method===method&&item.path===path);
     assert.match(route?.block??'',/lockCurrentAgencyCapabilities\(db,request\.actor,\['agency\.access\.manage','clients\.read','claims\.read'\]\)/,
       `${method.toUpperCase()} ${path} retains admin, client, and claim reads through projection`);
@@ -1959,12 +2065,18 @@ test('import lineage redacts reversed customer references and snapshots from ope
   for (const permission of ['agency.access.manage', 'clients.read', 'claims.read']) {
     assert.ok(lineage.permissions.includes(permission), `import lineage requires ${permission}`);
   }
-  assert.match(lineage.block, /isr\.agency_id=\$1/);
-  assert.match(lineage.block, /clientScopeSql\('cl'/);
-  assert.match(lineage.block, /claim_scope='agency_wide'/);
-  assert.match(lineage.block, /b\.status='reversed' THEN 'Retirado en reversión'/);
-  assert.match(lineage.block, /b\.status='reversed' THEN 'Datos retirados en reversión'/);
-  assert.doesNotMatch(lineage.block, /claim_id_snapshot|client_id_snapshot/,
+  const projection = await importLineageProjection(source,lineage);
+  const scoped = routes.find(r=>r.method==='get' && r.path==='/v1/import-center/lineage');
+  assert.ok(scoped.block.includes('readImportRecordPage(request,true)'));
+  assert.equal(await importLineageProjection(source,scoped),projection);
+  const summaries = routes.find(r=>r.method==='get' && r.path==='/v1/import-center/batch-summaries');
+  assert.match(summaries.block,/tx\(request,async db=>\{if\(!await lockCurrentAgencyCapabilities\(db,request.actor,importReaderCapabilities\)\)throw fail\(403[\s\S]*?readImportBatchSummaryRows\(db,\{agencyId:request.actor.agencyId/);
+  assert.match(projection, /isr\.agency_id=\$1/);
+  assert.match(projection, /clientScopeSql\('cl'/);
+  assert.match(projection, /claim_scope='agency_wide'/);
+  assert.match(projection, /b\.status='reversed' THEN 'Retirado en reversión'/);
+  assert.match(projection, /b\.status='reversed' THEN 'Datos retirados en reversión'/);
+  assert.doesNotMatch(projection, /claim_id_snapshot|client_id_snapshot/,
     'operator lineage responses do not expose retained historical client/claim IDs');
 
   const reversalPreview = routes.find(({ method, path }) => method === 'get'
@@ -2240,11 +2352,21 @@ test('every lender projection stays behind mortgage visibility guards', async ()
     'post /v1/claims/:claimId/documents/:documentId/extraction-drafts',
     'post /v1/claims/:claimId/documents',
     'post /v1/claims/:claimId/documents/:documentId/content',
+    'get /v1/claims/:claimId/documents/:documentId/content-upload-intent',
+    'post /v1/claims/:claimId/documents/:documentId/content-upload-intent/cancel',
     'get /v1/claims/:claimId/documents/:documentId/version-creation-intent',
     'post /v1/claims/:claimId/documents/:documentId/version-creation-intent/cancel',
     'post /v1/claims/:claimId/documents/:documentId/versions',
   ], 'review mortgage/document visibility for every claim-document operation');
   for (const route of claimDocumentRoutes) {
+    if(route.path.includes('/content-upload-intent')) {
+      assert.match(route.block,/firstUploadIntent\(request,reply,/);
+      const parentGuard=source.slice(source.indexOf('async function authorizeDocumentVersionIntent'),source.indexOf('async function verifyFirstUploadIntent'));
+      const artifactGuard=source.slice(source.indexOf('async function verifyFirstUploadIntent'),source.indexOf('async function firstUploadIntent'));
+      assert.match(parentGuard,/canReadClaimDocumentsInScope[\s\S]+canReadMortgageDocument[\s\S]+canReadDocumentClassification/);
+      assert.match(artifactGuard,/document_version_metadata[\s\S]+canReadMortgageDocument[\s\S]+canReadDocumentClassification/);
+      continue;
+    }
     if(route.path.includes('/version-creation-intent')){assert.match(route.block,/resolveDocumentVersionCreationIntent/);const resolver=source.slice(source.indexOf('async function authorizeDocumentVersionIntent'),source.indexOf("app.get('/v1/claims/:claimId/documents/:documentId/version-creation-intent'"));assert.match(resolver,/canReadMortgageDocument[\s\S]*?canReadDocumentClassification/);assert.match(resolver,/document_version_metadata[\s\S]*?canReadMortgageDocument[\s\S]*?canReadDocumentClassification/);continue;}
     assert.match(route.block, /readableDocumentSql|canReadMortgageDocument|canWriteMortgageDocument/, `${route.method} ${route.path} must preserve mortgage/document visibility`);
   }

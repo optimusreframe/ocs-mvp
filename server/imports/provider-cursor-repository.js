@@ -1,3 +1,4 @@
+import { isClosedClaimWizardHead } from './claimwizard-export-coverage.js';
 import {
   decryptProviderCursor,
   encryptProviderCursor,
@@ -43,7 +44,7 @@ export async function recordProviderImportSourceStatus({ database, agencyId, sou
     || !Number.isSafeInteger(snapshotGeneration) || snapshotGeneration < 1) invalid('Provider source status is invalid.');
   const result = await db.query(`INSERT INTO public.provider_import_source_status
       (agency_id,source,status,source_changed_at,checkpoint_version,snapshot_generation,updated_at)
-    VALUES($1,$2,$3,CASE WHEN $3='source_changed' THEN $4 ELSE NULL END,$5,$6,$4)
+    VALUES($1,$2,$3,CASE WHEN $3='source_changed' THEN $4::timestamptz ELSE NULL END,$5,$6,$4)
     ON CONFLICT (agency_id,source) DO UPDATE SET
       status=EXCLUDED.status,
       source_changed_at=CASE WHEN EXCLUDED.status='source_changed'
@@ -51,6 +52,8 @@ export async function recordProviderImportSourceStatus({ database, agencyId, sou
       checkpoint_version=EXCLUDED.checkpoint_version,
       snapshot_generation=EXCLUDED.snapshot_generation,
       updated_at=EXCLUDED.updated_at
+    WHERE (provider_import_source_status.snapshot_generation,provider_import_source_status.checkpoint_version)
+      <= (EXCLUDED.snapshot_generation,EXCLUDED.checkpoint_version)
     RETURNING agency_id AS "agencyId",source,status,source_changed_at AS "sourceChangedAt",
       checkpoint_version AS "checkpointVersion",snapshot_generation AS "snapshotGeneration",updated_at AS "updatedAt"`,
   [scoped.agencyId, scoped.source, status, current.toISOString(), checkpointVersion, snapshotGeneration]);
@@ -166,7 +169,7 @@ export async function consumeProviderImportRestartRequest({ database, agencyId, 
     || !Number.isSafeInteger(checkpoint.snapshotGeneration)
     || !Number.isSafeInteger(request.expectedCheckpointVersion)) invalid();
 
-  const requestIsCurrent = sourceStatus?.status === 'source_changed'
+  const requestIsCurrent = (sourceStatus?.status === 'source_changed' || await isClosedClaimWizardHead(db,scoped.agencyId,source,sourceStatus))
     && sourceStatus.checkpointVersion === checkpoint.version
     && sourceStatus.snapshotGeneration === checkpoint.snapshotGeneration
     && request.expectedCheckpointVersion === checkpoint.version;
@@ -195,10 +198,10 @@ export async function consumeProviderImportRestartRequest({ database, agencyId, 
     || updatedCheckpoint.snapshotGeneration !== nextGeneration) invalid();
   const updatedStatus = (await db.query(`UPDATE public.provider_import_source_status
     SET status='ready',checkpoint_version=$3,snapshot_generation=$4,updated_at=$5
-    WHERE agency_id=$1 AND source=$2 AND status='source_changed'
+    WHERE agency_id=$1 AND source=$2 AND status=$8
       AND checkpoint_version=$6 AND snapshot_generation=$7
     RETURNING checkpoint_version AS "checkpointVersion",snapshot_generation AS "snapshotGeneration"`,
-  [scoped.agencyId, scoped.source, nextVersion, nextGeneration, current.toISOString(), checkpoint.version, checkpoint.snapshotGeneration])).rows?.[0];
+  [scoped.agencyId, scoped.source, nextVersion, nextGeneration, current.toISOString(), checkpoint.version, checkpoint.snapshotGeneration, sourceStatus.status])).rows?.[0];
   if (!updatedStatus || updatedStatus.checkpointVersion !== nextVersion
     || updatedStatus.snapshotGeneration !== nextGeneration) invalid();
   const completed = (await db.query(`UPDATE public.provider_import_sync_restart_requests
@@ -252,14 +255,16 @@ export async function advanceEncryptedProviderCheckpoint({ database, agencyId, s
 export async function readEncryptedProviderCheckpoint({ database, agencyId, source, keyRing } = {}) {
   const db = assertDatabase(database);
   const scoped = scope({ agencyId, source });
-  const result = await db.query(`SELECT ${RETURNING},cursor_key_id AS "cursorKeyId",cursor_envelope AS "cursorEnvelope"
-    FROM provider_import_sync_checkpoints WHERE agency_id=$1 AND source=$2`, [scoped.agencyId, scoped.source]);
+  const result = await db.query(`SELECT ${RETURNING},cursor_key_id AS "cursorKeyId",cursor_envelope AS "cursorEnvelope",
+      EXISTS(SELECT 1 FROM public.provider_import_review_proposals p WHERE p.agency_id=c.agency_id
+        AND p.source=c.source AND p.snapshot_generation=c.snapshot_generation AND p.export_end IS NOT NULL) AS sealed
+    FROM provider_import_sync_checkpoints c WHERE agency_id=$1 AND source=$2`, [scoped.agencyId, scoped.source]);
   const row = result.rows?.[0];
   if (!row) return null;
   if (providerCursorEnvelopeKeyId(row.cursorEnvelope) !== row.cursorKeyId) invalid('Provider checkpoint key metadata is inconsistent.');
   const checkpoint = metadata(row);
   const cursor = decryptProviderCursor(row.cursorEnvelope, { ...scoped, keyRing });
-  return Object.freeze({ ...checkpoint, cursor });
+  return Object.freeze({ ...checkpoint, cursor, ...(row.sealed && {sealed:true}) });
 }
 
 /** Returns only the key IDs still referenced by one tenant's checkpoints; RLS remains active. */

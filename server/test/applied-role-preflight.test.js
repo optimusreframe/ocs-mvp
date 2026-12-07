@@ -22,7 +22,7 @@ function observed() { const calls = []; return { calls, db: { query: (q, args) =
 const quote = s => "'" + s.replaceAll("'", "''") + "'";
 async function marker(role) { return (await client.query("SELECT shobj_description(oid,'pg_authid') AS value FROM pg_roles WHERE rolname=$1", [role])).rows[0].value; }
 
-test('applied no-op verifies all 19 current roles under shared catalog locks without role DCL or credential changes', async () => {
+test('applied no-op verifies all current roles under shared catalog locks without role DCL or credential changes', async () => {
   const before = (await client.query("SELECT oid,rolname,rolcanlogin,rolbypassrls,rolpassword IS NOT NULL AS password,shobj_description(oid,'pg_authid') AS marker FROM pg_authid WHERE rolname=ANY($1) ORDER BY rolname", [catalog.map(r => r.role)])).rows;
   const checks = []; let locks;
   const proxy = { query: async (sql, args) => {
@@ -38,7 +38,7 @@ test('applied no-op verifies all 19 current roles under shared catalog locks wit
   assert.deepEqual((await client.query("SELECT oid,rolname,rolcanlogin,rolbypassrls,rolpassword IS NOT NULL AS password,shobj_description(oid,'pg_authid') AS marker FROM pg_authid WHERE rolname=ANY($1) ORDER BY rolname", [catalog.map(r => r.role)])).rows, before);
 });
 
-test('each of 19 applied roles rejects incompatible attributes before any ledger or schema mutation without repair', async () => {
+test('each applied role rejects incompatible attributes before any ledger or schema mutation without repair', async () => {
   const before = await ledger();
   for (const row of catalog) {
     const hostile = row.login ? 'INHERIT' : 'LOGIN', restore = row.login ? 'NOINHERIT' : 'NOLOGIN';
@@ -52,7 +52,7 @@ test('each of 19 applied roles rejects incompatible attributes before any ledger
   }
 });
 
-test('all 19 missing markers reject applied state without adopting or writing a marker', async () => {
+test('all missing markers reject applied state without adopting or writing a marker', async () => {
   for (const { role } of catalog) {
     const original = await marker(role); await client.query(`COMMENT ON ROLE ${role} IS NULL`);
     try {

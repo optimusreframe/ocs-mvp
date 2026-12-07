@@ -8,7 +8,7 @@ export function appendPortalClaimWorkspace(article, { claim, visibility, workspa
   if (!visibility.progress && !visibility.requests && !visibility.appointments) return;
   const d = article.ownerDocument; const t = messages[language];
   const node = (tag, text) => { const el = d.createElement(tag); if (text) el.textContent = text; return el; };
-  const button = (text, action) => { const el = node('button', text); el.type = 'button'; el.className = 'ocs-portal-secondary'; el.addEventListener('click', action); return el; };
+  const button = (text, action) => { const el = node('button', text); el.type = 'button'; el.className = 'ocs-portal-secondary'; el.addEventListener('click',event=>{if(article.isConnected&&article.contains(el))action(event);}); return el; };
   if (workspace.claimId !== claim.id) { article.append(button(t.open, () => actions.openClaim(claim.id))); return; }
   const panel = node('section'); panel.dataset.portalClaimWorkspace = ''; panel.tabIndex = -1;
   panel.setAttribute('aria-label', `${claim.claimNumber} · ${t.open}`);
@@ -25,7 +25,7 @@ export function appendPortalClaimWorkspace(article, { claim, visibility, workspa
       else {
         const message = node('div'); message.lang = w.language; message.className = 'ocs-portal-message'; message.append(node('strong', w.subject), node('p', w.content));
         const cta = node('a', w.ctaLabel); cta.href = w.ctaPath; cta.className = 'ocs-portal-welcome-cta';
-        cta.addEventListener('click', event => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); actions.showClaims(); } });
+        cta.addEventListener('click', event => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); if(article.isConnected&&article.contains(cta))actions.showClaims(); } });
         message.append(cta); section.append(message);
         if (w.languageFallback) section.append(node('p', t.fallback));
       }
@@ -47,6 +47,7 @@ export function appendPortalClaimWorkspace(article, { claim, visibility, workspa
     const status = workspace.submission.status;
     if (status !== 'idle') { const notice = node('p', t[status] ?? t.error); notice.setAttribute('role', 'status'); formSection.append(notice); }
     if (status === 'uncertain') formSection.append(button(t.retrySend, actions.retryRequest));
+    else if (workspace.submission.recovered) formSection.append(button(t.create, actions.startAnotherRequest));
     else {
       const enabled = resolvePortalRequestCategoryState(visibility).enabledCategories;
       if (!enabled.length) formSection.append(node('p', t.noCategory));
@@ -60,9 +61,9 @@ export function appendPortalClaimWorkspace(article, { claim, visibility, workspa
           const label = node('label', t[name]); const input = node(tag); input.name = name; input.required = true; input.maxLength = max; input.value = workspace.draft[name]; if (tag === 'textarea') input.rows = 4; label.append(input); fieldset.append(label);
         }
         fieldset.append(node('p', t.review)); const submit = node('button', t.send); submit.type = 'submit'; fieldset.append(submit); form.append(fieldset);
-        form.addEventListener('input', () => actions.requestDraft(Object.fromEntries(new FormData(form))));
-        form.addEventListener('change', () => actions.requestDraft(Object.fromEntries(new FormData(form))));
-        form.addEventListener('submit', event => { event.preventDefault(); actions.submitRequest(Object.fromEntries(new FormData(form))); }); formSection.append(form);
+        form.addEventListener('input', () => {if(form.isConnected&&article.contains(form))actions.requestDraft(Object.fromEntries(new FormData(form)));});
+        form.addEventListener('change', () => {if(form.isConnected&&article.contains(form))actions.requestDraft(Object.fromEntries(new FormData(form)));});
+        form.addEventListener('submit', event => { event.preventDefault(); if(form.isConnected&&article.contains(form))actions.submitRequest(Object.fromEntries(new FormData(form))); }); formSection.append(form);
       }
     }
     panel.append(formSection);

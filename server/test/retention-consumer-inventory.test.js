@@ -1018,6 +1018,40 @@ test('provider proposal conversion links are immutable, tenant scoped, and class
   assert.equal(PERSISTENCE_TABLE_CLASSIFICATION.provider_import_review_conversions.dataClasses[0],'import_staging');
 });
 
+test('provider exception correction ledger retains immutable bounded links to both agency-scoped facts',()=>{
+  const migration=read('server/db/migrations/485_provider_import_exception_corrections.sql');
+  assert.equal(PERSISTENCE_TABLE_CLASSIFICATION.provider_import_exception_corrections.dataClasses[0],'import_staging');
+  assert.match(migration,/PRIMARY KEY \(agency_id,proposal_id,row_number\)/);
+  assert.match(migration,/REFERENCES public\.provider_import_review_exceptions\(agency_id,proposal_id,row_number\)/);
+  assert.match(migration,/REFERENCES public\.provider_import_review_conversions\(agency_id,proposal_id\)/);
+  assert.match(migration,/ENABLE ROW LEVEL SECURITY[\s\S]*FORCE ROW LEVEL SECURITY/);
+  assert.match(migration,/GRANT SELECT,INSERT ON public\.provider_import_exception_corrections TO ocs_app/);
+  assert.doesNotMatch(migration.slice(0,migration.indexOf('ALTER TABLE')),/text|json|bytea|claim_id|client_id|source_record_id|ON DELETE CASCADE/i);
+});
+
+test('provider exception admissions preserve original ordinal, actor and revision in the import staging class',()=>{
+  const migration=read('server/db/migrations/484_provider_import_review_exceptions.sql');
+  assert.equal(PERSISTENCE_TABLE_CLASSIFICATION.provider_import_review_exceptions.dataClasses[0],'import_staging');
+  assert.match(migration,/PRIMARY KEY \(agency_id,proposal_id,row_number\)/);
+  assert.match(migration,/REFERENCES public\.provider_import_review_proposals\(agency_id,id\)/);
+  assert.match(migration,/ENABLE ROW LEVEL SECURITY[\s\S]*FORCE ROW LEVEL SECURITY/);
+  assert.match(migration,/GRANT SELECT,INSERT ON public\.provider_import_review_exceptions TO ocs_app/);
+  const definition=migration.slice(0,migration.indexOf('ALTER TABLE'));
+  assert.doesNotMatch(definition,/bytea|json|source_record_id|client_id|claim_id|ON DELETE CASCADE/i);
+  assert.match(definition,/classification text NOT NULL CHECK \(classification IN \('invalid','conflict'\)\)/);
+});
+
+test('provider row dispositions follow both immutable conversions and retain only bounded review facts',()=>{
+  const migration=read('server/db/migrations/483_provider_import_row_resolutions.sql');
+  assert.equal(PERSISTENCE_TABLE_CLASSIFICATION.provider_import_row_resolutions.dataClasses[0],'import_staging');
+  assert.match(migration,/PRIMARY KEY \(agency_id,proposal_id,row_number\)/);
+  assert.equal((migration.match(/REFERENCES public\.provider_import_review_conversions\(agency_id,proposal_id\)/g)||[]).length,2);
+  assert.match(migration,/ENABLE ROW LEVEL SECURITY[\s\S]*FORCE ROW LEVEL SECURITY/);
+  assert.match(migration,/GRANT SELECT,INSERT ON public\.provider_import_row_resolutions TO ocs_app/);
+  const definition=migration.slice(0,migration.indexOf('ALTER TABLE'));
+  assert.doesNotMatch(definition,/text|bytea|json|source_record_id|client_id|claim_id|ON DELETE CASCADE/i);
+});
+
 test('append-only event ledgers do not cascade away with their operational or identity parents',()=>{
   const ledgers=[
     ['server/db/migrations/163_platform_operator_management.sql','platform_operator_events'],

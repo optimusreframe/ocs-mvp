@@ -278,7 +278,7 @@ test('selected agency profile is read with the verified tenant header and valida
   assert.equal(result.ok,true);
   assert.deepEqual(result.agency.companyProfile,agencyDetails.companyProfile);
   assert.equal(client.snapshot.agencyProfile.id,agencyB.agencyId);
-  const request=requests.find(item=>item.url==='/v1/agency');assert.equal(request.options.method,'GET');assert.equal(request.options.credentials,'same-origin');assert.equal(request.options.cache,'no-store');assert.equal(request.options.redirect,'error');assert.deepEqual(request.options.headers,{'x-ocs-agency-id':agencyB.agencyId});
+  const request=requests.find(item=>item.url==='/v1/agency');assert.equal(request.options.method,'GET');assert.equal(request.options.credentials,'same-origin');assert.equal(request.options.cache,'no-store');assert.equal(request.options.redirect,'error');assert.deepEqual(request.options.headers,{'x-ocs-agency-id':agencyB.agencyId,'x-ocs-expected-membership-id':agencyB.membershipId});
 });
 
 test('agency profile read keeps hidden contact fields null and rejects cross-tenant or malformed profiles',async()=>{

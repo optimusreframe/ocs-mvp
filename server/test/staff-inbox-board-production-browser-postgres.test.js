@@ -1,0 +1,54 @@
+import './family-dedicated-test-database.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {writeFile} from 'node:fs/promises';
+import {admin} from './staff-shared-view-api-fixture.js';
+import {portalPostgresIds as ids} from './portal-production-postgres-fixture.js';
+import {apiTestEvidenceDirectory} from './api-test-evidence.js';
+import {createStaffBrowserFixture} from './staff-dedicated-browser-fixture.js';
+const evidence=apiTestEvidenceDirectory(import.meta.url);
+test('English Inbox and Kanban at 320px preserve the checklist gate and a concurrent winner in one production rate window',{timeout:60000},async t=>{
+  const {page,origin,events,bundle,hashes,session,errors}=await createStaffBrowserFixture(t,evidence,{useProductionRateLimit:true,locale:'en-US'});
+  const customer=randomUUID(),task=randomUUID(),title='Buscar tareas';
+  await admin.query("UPDATE agency_role_capabilities SET capabilities=ARRAY['clients.read','tasks.read','tasks.write','tasks.reopen'],version=version+1 WHERE agency_id=$1 AND role='adjuster'",[ids.agency]);
+  await admin.query("INSERT INTO clients(id,agency_id,display_name,status,created_by) VALUES($1,$2,'Synthetic board client','active',$3)",[customer,ids.agency,session.principalId]);
+  await admin.query("INSERT INTO tasks(id,agency_id,client_id,title,checklist_required,status,priority,assignee_membership_id,created_by) VALUES($1,$2,$3,$4,true,'open','normal',$5,$6)",[task,ids.agency,customer,title,session.membershipId,session.principalId]);
+  const started=Date.now(),limits=[];
+  page.on('response',r=>{if(new URL(r.url()).pathname.startsWith('/v1/')&&r.headers()['x-ratelimit-limit'])limits.push([+r.headers()['x-ratelimit-limit'],+r.headers()['x-ratelimit-remaining']]);});
+  const press=async loc=>{await loc.focus();await loc.press('Enter');};
+  await page.goto(origin);const launcher=page.getByRole('button',{name:'Task inbox',exact:true});await launcher.waitFor();
+  for(let i=0;i<16&&!await launcher.evaluate(n=>n===document.activeElement);i++)await page.keyboard.press('Tab');
+  assert.ok(await launcher.evaluate(n=>n===document.activeElement));await page.keyboard.press('Enter');
+  const root=page.getByRole('region',{name:'Authenticated task inbox'});await root.waitFor();
+  const search=root.getByRole('searchbox',{name:'Search for tasks'});await search.fill(title);await search.press('Enter');
+  const card=page.locator('[data-inbox-task-id="'+task+'"]');await card.getByRole('heading',{name:title,exact:true}).waitFor();
+  await press(card.getByRole('button',{name:'View task'}));await root.locator('[data-inbox-detail-title]').filter({hasText:title}).waitFor();
+  await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-inbox-detail-title'));
+  await press(root.getByRole('button',{name:'Close',exact:true}));await page.waitForFunction(id=>document.activeElement?.dataset.inboxTaskOpen===id,task);
+  await press(root.getByRole('button',{name:'Kanban board',exact:true}));await card.waitFor();
+  const stage=card.getByRole('combobox',{name:'Destination stage'});
+  async function review(status){await stage.selectOption(status);await press(card.getByRole('button',{name:'Review move'}));}
+  await review('done');await root.getByText('Review and complete the required checklist before completing the task.').waitFor();
+  assert.equal(await root.getByRole('button',{name:'Confirm change'}).count(),0);assert.ok(events.every(e=>e.method==='GET'));
+  const confirm=root.getByRole('button',{name:'Confirm change'}),endpoint='/v1/tasks/'+task;
+  await review('in_progress');const first=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname===endpoint);
+  await press(confirm);const success=await first;assert.equal(success.status(),200);assert.equal(success.request().headers()['if-match'],'"1"');
+  await root.locator('[data-inbox-stage=in_progress] [data-inbox-task-id="'+task+'"]').waitFor();
+  const normalRequests=events.length;await review('blocked');await confirm.waitFor();
+  const winner=await session.request(endpoint,{method:'PATCH',headers:{'content-type':'application/json','if-match':'"2"','idempotency-key':randomUUID()},body:JSON.stringify({priority:'high'})});assert.equal(winner.status,200);
+  const old=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname===endpoint);
+  await press(confirm);assert.equal((await old).status(),412);
+  await card.getByText('Version 3',{exact:true}).waitFor();await root.getByText('The task changed since you opened it. Refresh and try again.').waitFor();const get=root.getByRole('button',{name:'Check outcome'});await get.waitFor();const offset=events.length;await press(get);
+  await root.getByText('The outcome is unknown; this does not prove the change was never saved. You can block its future submission.').first().waitFor();
+  assert.ok(events.slice(offset).every(e=>e.method==='GET'));
+  const row=(await admin.query('SELECT status,priority,version FROM tasks WHERE agency_id=$1 AND id=$2',[ids.agency,task])).rows[0];assert.deepEqual(row,{status:'in_progress',priority:'high',version:3});
+  assert.equal((await admin.query("SELECT count(*)::int n FROM audit_events WHERE object_id=$1 AND event_type='task.updated'",[task])).rows[0].n,2);
+  assert.ok(limits.some(([max])=>max===120));assert.ok(Date.now()-started<60000);assert.ok(!events.some(e=>e.status===429));
+  const overflow=await page.evaluate(()=>({page:document.documentElement.scrollWidth,viewport:innerWidth,wide:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().width>innerWidth&&!el.closest('.staff-task-board')).map(el=>[el.tagName,el.className,el.clientWidth]).slice(0,10)}));
+  assert.ok(overflow.page<=overflow.viewport,JSON.stringify(overflow));assert.deepEqual(errors,[]);
+  await writeFile(path.join(evidence,'board-budget-verified.json'),JSON.stringify({bundle,hashes,locale:'en-US',viewport:320,uninterruptedMs:Date.now()-started,
+    requests:events.length,normalRequestsThroughFirstConfirmedMove:normalRequests,browserWrites:events.filter(e=>e.method!=='GET').map(e=>e.status),limit:120,remaining:limits.at(-1)[1],keyboardEntry:true,literalTitlePreserved:true,
+    checklistBlockedWithoutWrite:true,concurrentWinnerPreserved:true,unknownLookedUpByGet:true},null,2));
+});

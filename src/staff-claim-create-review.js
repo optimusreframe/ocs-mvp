@@ -2,7 +2,7 @@ import {createStaffClientAssetController} from './staff-client-asset-controller.
 import {renderStaffClientAssetView} from './staff-client-asset-view.js';
 
 // The legacy chooser prepares relationships; only the shared controller can commit a Claim.
-export function createStaffClaimCreateReview({client,clientId,getContext,current=()=>true,document:doc=globalThis.document,onChange=()=>{},onDenied=()=>{},onCommitted=async()=>true,...writeOptions}) {
+export function createStaffClaimCreateReview({client,clientId,getContext,current=()=>true,document:doc=globalThis.document,recoveryOnly=false,onChange=()=>{},onDenied=()=>{},onCommitted=async()=>true,...writeOptions}) {
   const root=doc.createElement('section');root.dataset.staffClaimCreateReview='';root.dataset.portalTranslate='off';
   let disposed=false,starting=false,mode='',focus=null,writer;
   const reader={state:{tab:'claims',verified:false,busy:false,profile:null,capabilities:[]},blocked:()=>false};
@@ -18,7 +18,8 @@ export function createStaffClaimCreateReview({client,clientId,getContext,current
     if(!own())return;
     const en=doc.documentElement?.lang==='en',parent=s.form?.parent;root.append(el('p',(en?'Client: ':'Cliente: ')+(parent?.displayName?parent.displayName+' · ':'')+clientId));
     const button=(title,action,key,parent=root,disabled=false)=>{const b=el('button',title);b.type='button';b.className='btn sm';b.dataset.clientRelationFocus=key;b.disabled=disabled||starting;b.addEventListener('click',()=>{if(own()&&active()&&root.isConnected!==false&&root.contains(b)&&!b.disabled)void action()});parent.append(b);return b};
-    renderStaffClientAssetView({doc,parent:root,writer,reader,button,el,lang:doc.documentElement?.lang==='en'?'en':'es'});
+    const viewWriter=recoveryOnly?{get state(){return writer.state;},recover:()=>writer.recover('read'),refreshCommitted:writer.refreshCommitted}:writer;
+    if(!recoveryOnly||!s.marker||s.marker.entity==='claim')renderStaffClientAssetView({recoveryOnly,doc,parent:root,writer:viewWriter,reader,button,el,lang:doc.documentElement?.lang==='en'?'en':'es'});
     const destination=focus??oldKey;
     if(root.isConnected!==false&&destination){const target=[...root.querySelectorAll('[data-client-relation-focus]')].find(n=>n.dataset.clientRelationFocus===destination&&!n.disabled);if(target){target.focus();focus=null}}
   }
@@ -42,7 +43,7 @@ export function createStaffClaimCreateReview({client,clientId,getContext,current
     beginRender(){const n=doc.activeElement;if(root.contains(n)&&n?.dataset?.clientRelationFocus)focus=n.dataset.clientRelationFocus;return()=>{paint();return root.contains(doc.activeElement)}},
     mount(parent){if(disposed)return;parent.append(root);paint()},
     async start(input){
-      if(!own()||starting||writer.state.busy||writer.state.form||writer.state.marker||writer.state.storageError||writer.state.committed)return false;
+      if(recoveryOnly||!own()||starting||writer.state.busy||writer.state.form||writer.state.marker||writer.state.storageError||writer.state.committed)return false;
       // Clone before any await: no legacy row, version, nonce or configuration is imported.
       const fields=structuredClone(input);fields.region=String(fields.region??'').trim().toUpperCase();fields.assigneeMembershipId??='';starting=true;onChange();
       try{

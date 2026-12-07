@@ -17,7 +17,7 @@ export function projectStaffWorkflowDraft(value,expectedId=null){
  return Object.freeze({...value,...config(value)});
 }
 export function projectStaffWorkflowVersion(value){
- if(!closed(value,['id','version','status','isCurrent','initialStage','stages','transitions'])||!uuid.test(value.id)||!version(value.version)||value.status!=='published'||typeof value.isCurrent!=='boolean')invalid();
+ if(!closed(value,['id','version','status','isCurrent','isLatestInLineage','initialStage','stages','transitions'])||!uuid.test(value.id)||!version(value.version)||value.status!=='published'||typeof value.isCurrent!=='boolean'||typeof value.isLatestInLineage!=='boolean'||value.isCurrent&&!value.isLatestInLineage)invalid();
  return Object.freeze({...value,...config(value)});
 }
 function page(value,project){
@@ -61,7 +61,7 @@ export function projectWorkflowActivationIntent(body,input,{cancel=false}={}){
 export function projectWorkflowActivationResult(body,input){
  const command=prepareWorkflowActivationCommand(input),publish=command.kind==='publish';
  if(!closed(body,publish?['draft','workflow','effectiveForNewClaims','existingClaimsChanged','externalEffects']:['workflow','restoredFromVersion','effectiveForNewClaims','existingClaimsChanged','externalEffects'])||typeof body.effectiveForNewClaims!=='boolean'||body.existingClaimsChanged!==false||!Array.isArray(body.externalEffects)||body.externalEffects.length)invalid();
- if(publish){const draft=projectStaffWorkflowDraft(body.draft,command.targetId);if(draft.status!=='published'||draft.version<=command.version||!closed(body.workflow,['id','version','status','initialStage','stages','transitions']))invalid();const {isCurrent,...snapshot}=projectStaffWorkflowVersion({...body.workflow,isCurrent:body.effectiveForNewClaims});if(JSON.stringify([snapshot.initialStage,snapshot.stages,snapshot.transitions])!==JSON.stringify([draft.initialStage,draft.stages,draft.transitions]))invalid();return Object.freeze({...body,draft,workflow:Object.freeze(snapshot),externalEffects:Object.freeze([])})}
+ if(publish){const draft=projectStaffWorkflowDraft(body.draft,command.targetId);if(draft.status!=='published'||draft.version<=command.version||!closed(body.workflow,['id','version','status','initialStage','stages','transitions']))invalid();const {isCurrent,isLatestInLineage,...snapshot}=projectStaffWorkflowVersion({...body.workflow,isCurrent:body.effectiveForNewClaims,isLatestInLineage:true});if(JSON.stringify([snapshot.initialStage,snapshot.stages,snapshot.transitions])!==JSON.stringify([draft.initialStage,draft.stages,draft.transitions]))invalid();return Object.freeze({...body,draft,workflow:Object.freeze(snapshot),externalEffects:Object.freeze([])})}
  const workflow=projectStaffWorkflowVersion(body.workflow);if(workflow.id!==command.targetId||workflow.version<=command.version||body.restoredFromVersion!==command.targetVersion||body.effectiveForNewClaims!==workflow.isCurrent)invalid();return Object.freeze({...body,workflow,externalEffects:Object.freeze([])});
 }
 export function createStaffWorkflowSdk({read,preview,write}){
@@ -73,8 +73,8 @@ export function createStaffWorkflowSdk({read,preview,write}){
    if(typeof id!=='string'||!uuid.test(id)||!version(targetVersion)||typeof current!=='function')throw TypeError('Invalid workflow history reference.');
    const cursors=new Set(),records=new Set();let cursor=null,source=null,latest=null;
    do{if(!current())throw Error('Workflow context changed');const params=new URLSearchParams({limit:'25'});if(cursor)params.set('cursor',cursor);const result=page(await call(()=>read('/v1/agency/workflow-versions?'+params)),projectStaffWorkflowVersion);if(!current())throw Error('Workflow context changed');
-    for(const record of result.items){const key=record.id+':'+record.version;if(records.has(key))invalid();records.add(key);if(record.id!==id)continue;if(record.version===targetVersion)source=record;if(record.isCurrent){if(latest)invalid();latest=record}}
-    if(source&&latest){if(source.version>=latest.version||source.isCurrent)throw Object.assign(Error('Workflow changed'),{status:412});return Object.freeze({source,latest})}
+    for(const record of result.items){const key=record.id+':'+record.version;if(records.has(key))invalid();records.add(key);if(record.id!==id)continue;if(record.version===targetVersion)source=record;if(record.isLatestInLineage){if(latest)invalid();latest=record}}
+    if(source&&latest){if(source.version>=latest.version||source.isLatestInLineage||!latest.isLatestInLineage)throw Object.assign(Error('Workflow changed'),{status:412});return Object.freeze({source,latest})}
     cursor=result.nextCursor;if(cursor){if(cursors.has(cursor))invalid();cursors.add(cursor)}
    }while(cursor);throw Object.assign(Error('Workflow history changed'),{status:412});
   },

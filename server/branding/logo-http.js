@@ -34,5 +34,5 @@ export function agencyLogoHttpError(error,fail){
   LOGO_ASSET_OUTCOME_UNCERTAIN:[503,'The transaction result is uncertain. Check the exact creation outcome before deciding a retry.'],
   LOGO_ASSET_CLEANUP_PENDING:[503,'Private cleanup could not be confirmed. Preserve the intent and check its outcome.'],
  };
- const[status,detail]=mapping[error.code]??[503,'The logo operation could not be completed.'];throw fail(status,detail);
+ const[status,detail]=Object.hasOwn(mapping,error.code)?mapping[error.code]:[503,'The logo operation could not be completed.'];throw fail(status,detail);
 }

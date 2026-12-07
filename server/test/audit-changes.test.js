@@ -1048,7 +1048,27 @@ test('PostgreSQL reviewed event registry matches the JavaScript allowlist exactl
   const creationIntentEvents=[...new Set([...creationIntentMigration.matchAll(/p_event_type='([^']+)'/g)].map(([,v])=>v))];assert.deepEqual(creationIntentEvents,['mitigation_request.creation_fenced']);assert.ok(creationIntentMigration.includes("p_changes='{}'::jsonb"));
   const importCreationMigration=readFileSync(new URL('../db/migrations/478_import_batch_creation_intents.sql',import.meta.url),'utf8');
   const importCreationEvents=[...new Set([...importCreationMigration.matchAll(/p_event_type='([^']+)'/g)].map(([,v])=>v))];assert.deepEqual(importCreationEvents,['import_batch.creation_fenced']);assert.ok(importCreationMigration.includes("p_changes='{}'::jsonb"));
+  const uploadIntentSql=readFileSync(new URL('../db/migrations/479_claim_document_content_upload_intents.sql',import.meta.url),'utf8');
+  const uploadIntentEvents=[...new Set([...uploadIntentSql.matchAll(/p_event_type='([^']+)'/g)].map(match=>match[1]))];
+  assert.deepEqual(uploadIntentEvents,['document.content_upload_intent_cancelled']);
+  assert.ok(uploadIntentSql.includes("p_changes='{}'::jsonb"));
+  const resolutionSql=readFileSync(new URL('../db/migrations/483_provider_import_row_resolutions.sql',import.meta.url),'utf8');
+  const resolutionEvents=[...new Set([...resolutionSql.matchAll(/p_event_type='([^']+)'/g)].map(match=>match[1]))];
+  assert.deepEqual(resolutionEvents,['import_batch.row_resolved']);
+  assert.ok(resolutionSql.includes("p_changes='{}'::jsonb"));
+  const exceptionSql=readFileSync(new URL('../db/migrations/484_provider_import_review_exceptions.sql',import.meta.url),'utf8');
+  const exceptionEvents=[...new Set([...exceptionSql.matchAll(/p_event_type='([^']+)'/g)].map(match=>match[1]))];
+  assert.deepEqual(exceptionEvents,['import_batch.review_exception_recorded']);
+  assert.ok(exceptionSql.includes("p_changes='{}'::jsonb"));
+  const correctionSql=readFileSync(new URL('../db/migrations/485_provider_import_exception_corrections.sql',import.meta.url),'utf8');
+  const correctionEvents=[...new Set([...correctionSql.matchAll(/p_event_type='([^']+)'/g)].map(match=>match[1]))];
+  assert.deepEqual(correctionEvents,['import_batch.review_exception_corrected']);
+  assert.ok(correctionSql.includes("p_changes='{}'::jsonb"));
   const sqlEventTypes = [
+    ...correctionEvents,
+    ...exceptionEvents,
+    ...resolutionEvents,
+    ...uploadIntentEvents,
     ...importCreationEvents,
     ...creationIntentEvents,
     ...requestIntentEvents,

@@ -36,13 +36,13 @@ test('role history is race-safe and paginates independently for each role', () =
   assert.match(screen, /request !== state\.historyRequest \|\| state\.selectedRole !== role/);
   assert.match(screen, /state\.historyCursors\.set\(role, page\.nextCursor\)/);
   assert.match(screen, /state\.historyCursors\.get\(state\.selectedRole\)/);
-  assert.match(screen, /state\.historyRequest\+\+; render\(\)/);
+  assert.match(screen, /state\.historyRequest\+\+;[\s\S]*?render\(\)/);
 });
 
 test('role updates and history restoration require confirmation and create audited versions', () => {
-  assert.match(screen, /if\s*\(!confirm\(message\)\) return/);
-  assert.match(screen, /updateRoleCapabilities\(state\.selectedRole, policy\.version, \[\.\.\.state\.draft\]\)/);
-  assert.match(screen, /restoreRoleCapabilityHistory\(state\.selectedRole, version, policy\.version\)/);
+  assert.match(screen, /if\s*\(!confirm\(text\(message\)\)\) return/);
+  assert.match(screen, /updateRoleCapabilities\(role, version, \[\.\.\.state\.draft\], key\)/);
+  assert.match(screen, /restoreRoleCapabilityHistory\(role, version, currentVersion, key\)/);
   assert.match(screen, /Se guardará como un cambio nuevo y auditado/);
   assert.match(screen, /Restaurar como nueva versión/);
 });
@@ -52,5 +52,30 @@ test('switching roles confirms before discarding an unsaved capability draft', (
   assert.ok(roleChange);
   assert.match(roleChange, /if\s*\(dirty\(\)\s*&&\s*!confirm\(/);
   assert.match(roleChange, /select\.value = state\.selectedRole;\s*return/);
-  assert.match(roleChange, /state\.selectedRole = nextRole; setDraft\(selectedPolicy\(\)\?\.capabilities \|\| \[\]\)/);
+  assert.match(roleChange, /state\.selectedRole = nextRole;[\s\S]*?setDraft\(selectedPolicy\(\)\?\.capabilities \|\| \[\]\)/);
+});
+
+test('role-capability writes require current reviewed versions and ambiguous acknowledgements reconcile without replay', () => {
+  assert.match(screen, /error\?\.status === 412/);
+  assert.match(screen, /const loaded = await load\(\)/);
+  assert.match(screen, /reconcileUncertain\(\{ kind: 'update', role, version, capabilities: \[\.\.\.state\.draft\], key \}\)/);
+  assert.match(screen, /readRoleCapabilities\(\)/);
+  assert.match(screen, /readRoleCapabilityHistory\(role/);
+  assert.match(screen, /No se repetirá este envío/);
+  assert.match(screen, /Confirmar revisión del estado e historial/);
+  assert.match(screen, /state\.uncertain \|\| !dirty\(\)/);
+});
+
+test('dedicated launcher and return action are separately labeled from Access scope in both languages', () => {
+  const entry = readFileSync(resolve(root, 'src/staff-entry.js'), 'utf8');
+  const adapter = readFileSync(resolve(root, 'src/staff-entry-role-capabilities-admin.js'), 'utf8');
+  const i18n = readFileSync(resolve(root, 'src/staff-role-capabilities-i18n.js'), 'utf8');
+  assert.match(entry, /t\('Roles y permisos', 'Role permissions'\)/);
+  assert.match(entry, /t\('Alcance y visibilidad', 'Access scope and visibility'\)/);
+  assert.match(entry, /\.dataset\.staffRoleCapabilitiesOpen/);
+  assert.match(entry, /\.dataset\.staffRoleCapabilitiesBack/);
+  assert.match(adapter, /agency\.access\.manage/);
+  assert.match(adapter, /requireAuthority\(\)[\s\S]*?client\[name\][\s\S]*?requireAuthority\(\)/);
+  assert.match(i18n, /'Ver tareas', 'View tasks'/);
+  assert.match(i18n, /'Guardar permisos', 'Save permissions'/);
 });

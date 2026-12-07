@@ -16,7 +16,9 @@ const staffAuthGateView = readFileSync(resolve(root, 'src/staff-auth-gate-view.j
 const authenticatedWorkspace = `${demo}\n${staffAuthGateView}`;
 
 test('authenticated client directory is tenant API backed and keeps permission denial in the server boundary', () => {
-  assert.match(authenticatedWorkspace, /createStaffClientDirectory\(\{client,role:auth\.selectedAgency\.role,getContext:\(\)=>context\.staffAuthSession\.snapshot,onAuthError/);
+  assert.match(demo,/async function staffClaimsClientBindingForSession\(onBound\)[\s\S]*?const snapshot=context\.staffAuthSession\.snapshot[\s\S]*?bindStaffClaimCommandClient\(context,workspace\.client\)[\s\S]*?onBound\(binding\)/);
+  assert.match(staffAuthGateView,/candidate\.snapshot!==session\.snapshot\)return false;[\s\S]*?createStaffClientDirectory\(\{client,role:mountedAuth\.selectedAgency\.role,getContext:\(\)=>session\.snapshot,onAuthError/);
+  assert.match(staffAuthGateView,/context\.staffAuthSession!==session\|\|session\.snapshot!==mountedAuth\|\|mountedAuth\.selectedAgency!==agency/);
   assert.match(authenticatedWorkspace, /staffClientDirectory\?\.dispose\?\.\(\)/);
   assert.match(authenticatedWorkspace, /context.staffClaimsView==='client-directory'[\s\S]*?staffClientDirectory\.mount\(mount\)/);
   assert.match(screen, /client\.capabilities\(\)/);

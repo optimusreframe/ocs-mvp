@@ -13,12 +13,46 @@ test('Workflow factory uses existing authenticated transport, strict queries and
 for(const patch of [{unknown:true},{version:0},{stages:[{key:'intake',label:'bad',extra:true}]},{initialStage:'absent'},{transitions:[{key:'same',from:'intake',to:'intake',requiredDocumentTypes:[]}]}])test('Workflow closed graph DTO rejects '+Object.keys(patch).join(','),()=>{assert.throws(()=>projectStaffWorkflowDraft({...workflowDraft(),...patch}))});
 for(const patch of [{version:2},{draftId:'b1111111-1111-4111-8111-111111111111'},{stageCount:9},{claimRuntimeChanged:true},{externalEffects:['effect']},{unreachableStages:['unknown']},{unreachableStages:['review'],publishEnabled:true}])test('Workflow preview rejects inconsistent '+Object.keys(patch).join(','),async()=>{const draft=workflowDraft(),sdk=createStaffWorkflowSdk({read:async()=>{},preview:async()=>({...workflowPreview(draft),...patch})});await assert.rejects(sdk.preview(draft))});
 test('Workflow wrong current role or missing manage capability sends no configuration read',async()=>{for(const wrongRole of[false,true]){const f=fixture(),reader=createStaffWorkflowReader({...f.options,capabilities:async()=>({role:wrongRole?'assistant':'agency_admin',capabilities:wrongRole?['workflows.manage']:[]})});await reader.verify();assert.equal(reader.view().authorized,false);assert.equal(f.calls.length,0);reader.dispose()}});
+test('Workflow version projection keeps agency-current and latest-lineage classifications consistent',()=>{
+ assert.throws(()=>workflowVersion({isCurrent:true,isLatestInLineage:false}));
+ const older=workflowVersion({version:1,isCurrent:false,isLatestInLineage:false});assert.equal(older.isCurrent,false);assert.equal(older.isLatestInLineage,false);
+});
 test('Workflow denial invalidates concurrent history and every configuration before a late200 arrives',async()=>{const f=fixture(),held=wfDeferred();f.sdk.versions=()=>held.promise;f.sdk.list=async()=>{throw Object.assign(Error('PRIVATE server text'),{status:403})};const reader=createStaffWorkflowReader(f.options),run=reader.verify();await wfWait(()=>reader.view().message==='denied');held.resolve({items:[workflowVersion()],nextCursor:null});await run;const s=reader.view();assert.equal(s.drafts,null);assert.equal(s.versions,null);assert.equal(s.preview,null);assert.equal(s.authorized,false)});
 test('Workflow transient history500 preserves independent proposals and explicit GET recovery',async()=>{const f=fixture();let fail=true;f.sdk.versions=async()=>{if(fail)throw Object.assign(Error('PRIVATE'),{status:500});return{items:[workflowVersion()],nextCursor:null}};const reader=createStaffWorkflowReader(f.options);await reader.verify();assert.equal(reader.view().drafts.items.length,1);assert.equal(reader.view().versions,null);assert.equal(reader.view().versionsError,'readFailed');assert.equal(reader.view().authorized,true);fail=false;await reader.load('versions');assert.equal(reader.view().versions.items.length,1)});
 test('Workflow old reads cannot revive an in-place agency or session change',async()=>{const f=fixture(),held=wfDeferred();f.sdk.detail=()=>held.promise;const reader=createStaffWorkflowReader(f.options);await reader.verify();const run=reader.open(reader.view().drafts.items[0]);f.getAuth().selectedAgency.agencyId='22222222-2222-4222-8222-222222222222';held.resolve(f.draft);await run;assert.equal(reader.view().authorized,false);assert.equal(reader.view().detail,null);assert.equal(reader.view().drafts,null)});
+test('Workflow late 200 is discarded after manage is withdrawn while the Staff session remains active',async t=>{const f=fixture(),h=workflowDom(t,f.options);await h.settle();const owner=f.getAuth(),entered=wfDeferred(),release=wfDeferred();f.sdk.list=async()=>{entered.resolve();await release.promise;return{items:[f.draft],nextCursor:null}};const run=h.reader.load('drafts');await entered.promise;f.setCaps([]);release.resolve();await run;assert.equal(f.getAuth(),owner);assert.equal(h.reader.view().authorized,false);assert.equal(h.reader.view().drafts,null);assert.equal(h.reader.view().versions,null);assert.doesNotMatch(h.text(),/PRIVATE/);assert.ok(h.button('Verificar acceso'))});
 test('Workflow repeated cursor or duplicate page cannot be applied',async()=>{const f=fixture();let n=0;f.sdk.list=async()=>({items:[f.draft],nextCursor:++n===1?'cursor-a':'cursor-a'});const reader=createStaffWorkflowReader(f.options);await reader.verify();const prior=reader.view().drafts;await reader.load('drafts',true);assert.equal(reader.view().drafts,prior);assert.equal(reader.view().draftsError,'readFailed')});
 test('Workflow detail does not adopt a newer version and preview412 remains a read error',async()=>{const f=fixture(),reader=createStaffWorkflowReader(f.options);await reader.verify();f.sdk.detail=async()=>workflowDraft({version:2});await reader.open(reader.view().drafts.items[0]);assert.equal(reader.view().detail,null);assert.equal(reader.view().detailError,'changed');f.sdk.detail=async()=>f.draft;await reader.open(reader.view().drafts.items[0]);f.sdk.preview=async()=>{throw Object.assign(Error('PRIVATE'),{status:412})};await reader.preview();assert.equal(reader.view().preview,null);assert.equal(reader.view().detailError,'changed')});
 test('Workflow actual view renders record strings literally and focuses connected configuration then read-only preview',async t=>{const f=fixture(),h=workflowDom(t,f.options);await h.settle();assert.match(h.text(),/PRIVATE <b>Workflow<\/b>/);assert.equal(h.all().filter(n=>n.tagName==='b').length,0);await h.click('Ver configuración');await wfWait(()=>h.reader.view().detail);assert.equal(h.doc.activeElement?.dataset.staffWorkflowDetailHeading,'');assert.equal(h.doc.activeElement.isConnected,true);await h.click('Validar conectividad');await wfWait(()=>h.reader.view().preview);assert.equal(h.doc.activeElement?.dataset.staffWorkflowPreview,'');assert.equal(h.doc.activeElement.isConnected,true);assert.ok(!h.button('Publicar versión'))});
+test('Workflow history withholds rollback only for a lineage latest version that is historical globally',async t=>{
+ const f=fixture(),latest=workflowVersion({version:2,isCurrent:false,isLatestInLineage:true}),older=workflowVersion({version:1,isCurrent:false,isLatestInLineage:false});f.setCaps(['workflows.manage','workflows.publish']);
+ f.sdk.versions=async()=>({items:[latest,older],nextCursor:null});const h=workflowDom(t,f.options);await h.settle();
+ assert.equal(h.button('Revertir a esta versión · v2'),undefined);assert.ok(h.button('Revertir a esta versión · v1'));assert.match(h.text(),/Versión 2 · Histórica/);
+});
+test('Workflow rollback distinguishes identical historical versions by visible and accessible workflow ID through confirmation',async t=>{
+ const f=fixture(),ids=[wfId,'b1111111-1111-4111-8111-111111111111'];
+ const sources=ids.map(id=>workflowVersion({id,isCurrent:false,isLatestInLineage:false}));
+ const latest=ids.map((id,index)=>workflowVersion({id,version:2,isCurrent:index===1}));
+ f.sdk.versions=async()=>({items:[...latest,...sources],nextCursor:null});
+ f.sdk.activationHistory=async id=>({source:sources.find(row=>row.id===id),latest:latest.find(row=>row.id===id)});
+ f.setCaps(['workflows.manage','workflows.publish']);
+ const storage={getItem:()=>null,setItem(){},removeItem(){}};
+ const h=workflowDom(t,{...f.options,getStorage:()=>storage});
+ await h.settle();
+ const buttons=h.all().filter(el=>el.tagName==='button'&&el.textContent==='Revertir a esta versión · v1');
+ assert.equal(buttons.length,2);
+ for(const [index,button] of buttons.entries()){
+  const descriptionId=button.getAttribute('aria-describedby');
+  const identity=button.parent.querySelectorAll('code').find(el=>el.id===descriptionId);
+  assert.equal(identity?.textContent,ids[index]);
+ }
+ buttons[1].events.click();
+ await h.waitFor(()=>h.writer.view().form&&!h.writer.view().busy);
+ await h.click('Revisar cambios');
+ assert.equal(h.writer.view().review.targetId,ids[1]);
+ assert.equal(h.all().find(el=>el.dataset.workflowRollbackId)?.textContent,ids[1]);
+ assert.ok(h.button('Confirmar rollback'));
+});
 test('Workflow async focus respects a newer user intention and detached callbacks cannot read another scope',async t=>{const f=fixture(),h=workflowDom(t,f.options);await h.settle();const old=h.button('Ver configuración'),held=wfDeferred();f.sdk.detail=()=>held.promise;await h.click('Ver configuración');h.doc.emit('keydown',h.doc.body);held.resolve(f.draft);await wfWait(()=>h.reader.view().detail);assert.notEqual(h.doc.activeElement?.dataset.staffWorkflowDetailHeading,'');const before=f.calls.length;old.events.click();assert.equal(f.calls.length,before);f.getAuth().selectedAgency.role='assistant';h.button('Validar conectividad').events.click();assert.doesNotMatch(h.text(),/PRIVATE/);assert.equal(h.reader.view().authorized,false)});
 
 test('Workflow recheck cannot rebind an existing agency SDK to another authenticated context',async()=>{const f=fixture(),reader=createStaffWorkflowReader(f.options);await reader.verify();const before=f.calls.length;f.setAuth({...workflowAuth(),selectedAgency:{...workflowAuth().selectedAgency,agencyId:'22222222-2222-4222-8222-222222222222'}});await reader.verify();assert.equal(reader.view().authorized,false);assert.equal(reader.view().message,'context');assert.equal(f.calls.length,before)});

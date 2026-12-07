@@ -11,20 +11,20 @@ const copy = {
 export function renderPublicPortal(root, { state, language, error, privateState, workspace = { claimId: null }, branding = null, logo = null, actions, focus = true }) {
   const d = root.ownerDocument; const t = copy[language];
   const node = (tag, content, className) => { const el = d.createElement(tag); if (content) el.textContent = content; if (className) el.className = className; return el; };
-  const button = (text, action, secondary = false) => { const el = node('button', text, secondary ? 'ocs-portal-secondary' : ''); el.type = 'button'; el.addEventListener('click', action); return el; };
+  const button = (text, action, secondary = false) => { const el = node('button', text, secondary ? 'ocs-portal-secondary' : ''); el.type = 'button'; el.addEventListener('click',event=>{if(el.isConnected&&root.contains(el))action(event);}); return el; };
   const field = (form, name, label, { required = true, ...attrs } = {}) => {
     const wrap = node('label', label); const input = node('input'); input.name = name; input.required = required;
     for (const [key, value] of Object.entries(attrs)) input.setAttribute(key, value);
     wrap.append(input); form.append(wrap); return input;
   };
-  const submit = (form, label, action) => { const control = node('button', label); control.type = 'submit'; form.append(control); form.addEventListener('submit', event => { event.preventDefault(); action(new FormData(form)); }); };
+  const submit = (form, label, action) => { const control = node('button', label); control.type = 'submit'; form.append(control); form.addEventListener('submit', event => { event.preventDefault(); if(form.isConnected&&root.contains(form))action(new FormData(form)); }); };
   const header = node('header', null, 'ocs-portal-header');
   const identity=node('div',null,'ocs-portal-brand-identity'),brandRow=node('div',null,'ocs-portal-brand-row');brandRow.append(node('span','OCS','ocs-portal-wordmark'));
   const image=node('img',null,'ocs-portal-agency-logo');image.dataset.portalAgencyLogo='';image.alt='';image.setAttribute('role','presentation');image.hidden=true;image.addEventListener('error',()=>actions.logoError?.(image.getAttribute('src')));brandRow.append(image);identity.append(brandRow);
   const agencyName=node('span',branding?.displayName??'','ocs-portal-agency-name');agencyName.dataset.portalAgencyName='';agencyName.hidden=!branding;identity.append(agencyName);header.append(identity);
   const langLabel = node('label', t.language); const lang = node('select'); lang.name = 'language'; lang.id = 'ocs-portal-language'; langLabel.htmlFor = lang.id;
   for (const [value, label] of [['es', 'Español'], ['en', 'English']]) { const option = node('option', label); option.value = value; lang.append(option); }
-  lang.value = language; lang.addEventListener('change', () => actions.language(lang.value)); const languageControl = node('div'); languageControl.append(langLabel, lang); header.append(languageControl);
+  lang.value = language; lang.addEventListener('change', () => actions.language(lang.value)); const languageControl = node('div', null, 'ocs-portal-language-control'); languageControl.append(langLabel, lang); header.append(languageControl);
   const content = node('section', null, 'ocs-portal-panel');
   const heading = node('h1', t.title); heading.tabIndex = -1; content.append(heading);
   if (error) { const alert = node('p', error === 401 ? t.denied : t.error, 'ocs-portal-error'); alert.setAttribute('role', 'alert'); content.append(alert); }

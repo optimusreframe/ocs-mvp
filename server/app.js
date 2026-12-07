@@ -1,3 +1,8 @@
+import {providerCorrectionSchema,providerExceptionCorrection,providerCorrectionTargetStatusSchema,readProviderCorrectionTargetStatus} from './imports/provider-exception-correction.js';
+import {providerReviewException,providerExceptionSchemas} from './imports/provider-review-exception.js';
+import {providerRowResolution,providerRowResolutionSchema} from './imports/provider-row-resolution.js';
+import {providerReconciliationSchema,readProviderReconciliation} from './imports/provider-proposal-reconciliation.js';
+import {createReviewedProviderConversion,reviewedProviderSchemas} from './imports/reviewed-provider-conversion.js';
 import {readImportBatchCreationIntent,validateImportBatchCreationReference,sealImportBatchCreationIntent,createImportBatchCreationResolver,importBatchCreationSchemas} from './imports/import-batch-creation-intent.js';
 import {readImportLineageRows,readImportBatchSummaryRows} from './imports/import-read-model.js';
 import {financeAnnotationDeletedId,financeAnnotationIdentityPrecondition,assertFinanceAnnotationIdentity,financeAnnotationSourcePrecondition,financeAnnotationWriteKind,financeAnnotationWriteReference,readFinanceAnnotationWriteIntent,validateFinanceAnnotationIntentReference,sealFinanceAnnotationWriteIntent,createFinanceAnnotationWriteIntentResolver,financeAnnotationWriteSchemas} from './finance-annotation-write-intent.js';
@@ -86,6 +91,7 @@ import { isMembershiplessSupportReadRoute, isMemberSupportReadRoute, isSingleCla
 import { assertPrivateStorageAdapter, assertTenantPrivateStorageAdapter, createLocalPrivateStorageAdapter, readPrivateStorageObjectVerified } from './documents/private-storage.js';
 import { evaluateEmailAttachmentMetadata } from './documents/email-attachment-policy-evaluator.js';
 import { buildClaimsCsv } from './exports/claims-csv.js';
+import {firstUploadRequestHash,readFirstUploadIntent,retainFirstUploadOutcome,sealFirstUpload} from './documents/first-content-upload-intent.js';
 import { parseIfMatchPair, parseIfMatchVersion } from './etag.js';
 import { assertOcsLocalDatabaseUrl, localAppDatabaseUrl } from './db/local-config.js';
 import { DomainError } from '../packages/ocs-domain/src/errors.js';
@@ -97,11 +103,12 @@ import { contactChallengeKey, parseContactChallengeKeyRing } from './notificatio
 import { createLocalEnvironmentContactChallengeKeyProvider, loadContactChallengeKeyRing, copyAndValidateContactChallengeKeyRing } from './notifications/contact-challenge-key-provider.js';
 import { assertProductionPortalStepUpDeliveryContract, createProductionPortalStepUpDeliveryComposition } from './notifications/portal-stepup-delivery-composition.js';
 import { createPortalDeliveryReadinessRepository } from './notifications/portal-delivery-readiness-repository.js';
-import { readProviderImportReviewProposals } from './imports/provider-import-review-repository.js';
+import { compareStoredClaimWizardExports, CoverageError, isClosedClaimWizardHead } from './imports/claimwizard-export-coverage.js';
+import { readProviderImportReviewProposals, readProviderImportProposalSummaries, providerExceptionSelections } from './imports/provider-import-review-repository.js';
 import { isVerifiedProductionDatabasePool } from './production-database-pool.js';
 import { assertVerifiedTenantDeploymentMatches } from './tenant-deployment-manifest.js';
 import { DEFAULT_ROLE_CAPABILITIES as permissions, CONFIGURABLE_ROLE_CAPABILITIES as configurableCapabilities } from '../packages/ocs-domain/src/authorization.js';
-import { AI_POLICY_DEFAULTS, APPROVAL_ACTION_TYPES, canWriteMortgageSensitiveDocument, mortgageVisibilityAllows, applyClaimDocumentExtractionDraft, applyPolicyExtractionDraft, canProposeAiScope, cancelClaimExportJob, createAutomationScheduleIntent, createClaimDocumentExtractionDraft, createClaimExportJob, createPolicyExtractionDraft, createSupportGrantRequest, DOCUMENT_TEMPLATE_PREVIEW_CONTEXT, dryRunAutomationRule, listPortalClaims, MAX_ACTIVE_CUSTOM_FIELDS_PER_ENTITY, normalizeClaimExportFilters, normalizeCustomFieldValue, previewClaimImport, advanceImportSyncCheckpoint, createImportSyncCheckpoint, createSyntheticImportPageReview, expireImportSyncCheckpoint, recordImportSyncPageFailure, resolveSyntheticImportPageReview, restartImportSyncCheckpoint, setImportSyncCheckpointPaused, projectCustomFieldDefinition, projectProviderCustomFieldValues, renderDocumentTemplate, renderDocumentTemplatePdf, resolveDocumentFieldMappings, reviewClaimDocumentExtractionDraft, reviewPolicyExtractionDraft, RETENTION_AGENCY_HOLDABLE_CLASSES, RETENTION_DATA_CLASSES, RETENTION_POLICY_DRAFTABLE_CLASSES, RETENTION_PREVIEW_UNSUPPORTED_CLASSES, RETENTION_PREVIEW_UNSUPPORTED_CLASS_REASONS, setDocumentPublication, submitClaimDocumentExtractionDraft, submitPolicyExtractionDraft, syntheticImportRows, updateClaimDocumentExtractionDraft, validateAiPolicySettings, validateAutomationRule, validateClaimDocumentCandidates, validateCustomFieldDefinition, validateDocumentFieldMappings, validateProviderFieldMappings, validateDocumentTemplate, validatePolicyExtractionCandidates, validateRetentionHold, validateRetentionPolicyDraft, validateWelcomeTemplate, validateWorkflowDraft, createAttachmentQuarantineRecord, transitionAttachmentQuarantineRecord, createIntegrationConnectionProposal, receiveIntegrationEvent, resolveIntegrationEvent, triageIntegrationEvent, rejectIntegrationInboxDraft, SYNTHETIC_EMAIL_SOURCE_IDS } from '../packages/ocs-domain/src/index.js';
+import { AI_POLICY_DEFAULTS, APPROVAL_ACTION_TYPES, canWriteMortgageSensitiveDocument, mortgageVisibilityAllows, applyClaimDocumentExtractionDraft, applyPolicyExtractionDraft, canProposeAiScope, cancelClaimExportJob, createAutomationScheduleIntent, createClaimDocumentExtractionDraft, createClaimExportJob, createPolicyExtractionDraft, createSupportGrantRequest, DOCUMENT_TEMPLATE_PREVIEW_CONTEXT, dryRunAutomationRule, listPortalClaims, MAX_ACTIVE_CUSTOM_FIELDS_PER_ENTITY, normalizeClaimExportFilters, normalizeClaimNumber, normalizeCustomFieldValue, previewClaimImport, advanceImportSyncCheckpoint, createImportSyncCheckpoint, createSyntheticImportPageReview, expireImportSyncCheckpoint, recordImportSyncPageFailure, resolveSyntheticImportPageReview, restartImportSyncCheckpoint, setImportSyncCheckpointPaused, projectCustomFieldDefinition, projectProviderCustomFieldValues, renderDocumentTemplate, renderDocumentTemplatePdf, resolveDocumentFieldMappings, reviewClaimDocumentExtractionDraft, reviewPolicyExtractionDraft, RETENTION_AGENCY_HOLDABLE_CLASSES, RETENTION_DATA_CLASSES, RETENTION_POLICY_DRAFTABLE_CLASSES, RETENTION_PREVIEW_UNSUPPORTED_CLASSES, RETENTION_PREVIEW_UNSUPPORTED_CLASS_REASONS, setDocumentPublication, submitClaimDocumentExtractionDraft, submitPolicyExtractionDraft, syntheticImportRows, updateClaimDocumentExtractionDraft, validateAiPolicySettings, validateAutomationRule, validateClaimDocumentCandidates, validateCustomFieldDefinition, validateDocumentFieldMappings, validateProviderFieldMappings, validateDocumentTemplate, validatePolicyExtractionCandidates, validateRetentionHold, validateRetentionPolicyDraft, validateWelcomeTemplate, validateWorkflowDraft, createAttachmentQuarantineRecord, transitionAttachmentQuarantineRecord, createIntegrationConnectionProposal, receiveIntegrationEvent, resolveIntegrationEvent, triageIntegrationEvent, rejectIntegrationInboxDraft, SYNTHETIC_EMAIL_SOURCE_IDS } from '../packages/ocs-domain/src/index.js';
 
 export const OCS_HTTP_REQUEST_TIMEOUT_MS = 300_000;
 export const OCS_HTTP_HEADERS_TIMEOUT_MS = 60_000;
@@ -531,6 +538,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       return;
     }
     if (pathname.startsWith('/v1/portal/')) {
+      if(request.routeOptions.config.portalClaimScope)reply.header('cache-control','private, no-store').header('vary','Cookie');
       const portalToken=portalSessionTokenFromHeader(request.headers.cookie);
       let portalIdentity=null;
       if(portalToken){
@@ -584,6 +592,11 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       actor = normalizeActorContext(resolvedActor);
     }
     if (!actor) return reply.type('application/problem+json').code(401).send(problem(request,401,'Unauthorized','A valid actor context is required.'));
+    const expectedMembership = request.headers['x-ocs-expected-membership-id'];
+    if (expectedMembership !== undefined && (typeof expectedMembership !== 'string' || !uuidPattern.test(expectedMembership)
+      || expectedMembership.toLowerCase() !== actor.membershipId?.toLowerCase())) {
+      return reply.type('application/problem+json').code(401).send(problem(request,401,'Unauthorized','Verify the active agency membership again.'));
+    }
     request.actor = { ...actor,...(request.platformSupportSessionHash?{platformSupportSessionHash:request.platformSupportSessionHash}:{}) };
     // The membershipless support actor is admitted only on the explicit read allowlist;
     // transaction-level, claim-specific JIT checks remain the authorization decision.
@@ -823,9 +836,9 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     return member;
   };
   const canReadClientContactInScope = async (db, actor, agencyId=actor.agencyId) => actor.role==='agency_admin'||Boolean(result((await db.query(`SELECT 1 FROM agency_access_policies WHERE agency_id=$1 AND role=$2 AND client_contact_visibility='visible'`,[agencyId,actor.role])).rows));
-  const canReadMortgageInScope = async (db, actor, agencyId=actor.agencyId) => {
+  const canReadMortgageInScope = async (db, actor, agencyId=actor.agencyId, lock=false) => {
     if(actor.role==='agency_admin')return true;
-    const policy=result((await db.query('SELECT mortgage_visibility AS visibility FROM agency_access_policies WHERE agency_id=$1 AND role=$2',[agencyId,actor.role])).rows);
+    const policy=result((await db.query(`SELECT mortgage_visibility AS visibility FROM agency_access_policies WHERE agency_id=$1 AND role=$2${lock?' FOR SHARE':''}`,[agencyId,actor.role])).rows);
     return mortgageVisibilityAllows(actor.role,policy?.visibility);
   };
   const canReadMortgageDocument = async (db, actor, documentType, agencyId=actor.agencyId) => !['mortgage_statement','policy_source'].includes(documentType)||await canReadMortgageInScope(db,actor,agencyId);
@@ -1131,8 +1144,9 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     const originalHash=hashIdempotencyRequest(request),guardedShareCreate=operation==='mitigation-share.create'&&request.headers['if-none-match']==='*';
     const financeSourcePrecondition=operation==='finance.annotation.delete'?financeAnnotationSourcePrecondition(request.headers['if-ocs-finance-source-version'],fail):undefined;
     const financeIdentityPrecondition=financeAnnotationWriteKind(operation)?financeAnnotationIdentityPrecondition(request.headers['if-ocs-finance-annotation-id'],fail):undefined;
-    const requestHash=guardedShareCreate?createHash('sha256').update(canonical({domain:'mitigation-share.unshared.v1',originalHash,ifNoneMatch:'*'})).digest('hex'):financeIdentityPrecondition!==undefined?createHash('sha256').update(canonical({domain:'finance.annotation.reviewed-identity.v1',originalHash,reviewedAnnotationId:financeIdentityPrecondition,...(financeSourcePrecondition!==undefined?{sourceVersion:financeSourcePrecondition}:{})})).digest('hex'):financeSourcePrecondition!==undefined?createHash('sha256').update(canonical({domain:'finance.annotation.delete.source-version.v1',originalHash,sourceVersion:financeSourcePrecondition})).digest('hex'):originalHash;
+    const baseRequestHash=guardedShareCreate?createHash('sha256').update(canonical({domain:'mitigation-share.unshared.v1',originalHash,ifNoneMatch:'*'})).digest('hex'):financeIdentityPrecondition!==undefined?createHash('sha256').update(canonical({domain:'finance.annotation.reviewed-identity.v1',originalHash,reviewedAnnotationId:financeIdentityPrecondition,...(financeSourcePrecondition!==undefined?{sourceVersion:financeSourcePrecondition}:{})})).digest('hex'):financeSourcePrecondition!==undefined?createHash('sha256').update(canonical({domain:'finance.annotation.delete.source-version.v1',originalHash,sourceVersion:financeSourcePrecondition})).digest('hex'):originalHash;
     return tx(request,async db=>{
+      let requestHash=baseRequestHash;
       const membershipLabelRestore=operation==='agency.membership.label-restore';if(membershipLabelRestore)await lockMembershipUpdateActor(db,request,true);
       const invitationKind=invitationWriteKind(operation);if(invitationKind)await lockMembershipUpdateActor(db,request);
       const licenseKind=licenseWriteKind(operation);if(licenseKind)await lockMembershipUpdateActor(db,request);
@@ -1167,6 +1181,20 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       // current Document projection still run through validateDocumentReplay.
       const documentMetadataCreation=operation==='document.metadata.create';
       if(documentMetadataCreation&&(await db.query('SELECT 1 FROM claim_document_metadata_creation_cancellations WHERE agency_id=$1 AND actor_id=$2 AND key_hash=$3',[request.actor.agencyId,request.actor.id,keyHash])).rowCount)throw fail(409,'This document metadata creation intent was cancelled; it cannot be submitted again.');
+      if (operation==='document.content.receive') {
+        const intent=await readFirstUploadIntent(db,request.actor,keyHash);
+        // Legacy cache rows can still replay their original request. New rows bind
+        // their hash to the membership as well as the already reviewed ETag/body.
+        if (intent || !prior || prior.expired || prior.requestHash!==originalHash) {
+          requestHash=firstUploadRequestHash(originalHash,request.actor.membershipId);
+        }
+        if (intent) {
+          await authorizeDocumentVersionIntent(db,request,{write:true});
+          await verifyFirstUploadIntent(db,request,intent);
+          if (intent.state==='cancelled') throw fail(409,'This first upload was cancelled.');
+          prior={storedKey:keyHash,requestHash:intent.requestHash,responseStatus:201,responseBody:{id:intent.documentId},expired:false};
+        }
+      }
       const versionReceipt=operation==='document.version.receive'?result((await db.query('SELECT request_hash AS "requestHash",document_id AS id FROM document_version_receive_receipts WHERE agency_id=$1 AND actor_id=$2 AND key_hash=$3',[request.actor.agencyId,request.actor.id,keyHash])).rows):null;
       if(versionReceipt)prior={storedKey:keyHash,requestHash:versionReceipt.requestHash,responseStatus:201,responseBody:{id:versionReceipt.id},expired:false};
       if(operation==='document.version.receive'&&!versionReceipt){
@@ -1768,6 +1796,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       if(operation==='policy.extraction.create')await db.query('INSERT INTO policy_extraction_creation_receipts(agency_id,actor_id,key_hash,request_hash,client_id,document_id,draft_id) VALUES($1,$2,$3,$4,$5,$6,$7)',[request.actor.agencyId,request.actor.id,keyHash,requestHash,body.clientId,body.documentId,body.id]);
       if(operation==='task.create')await db.query(`INSERT INTO task_creation_receipts(agency_id,actor_id,key_hash,request_hash,task_id) VALUES($1,$2,$3,$4,$5)`,[request.actor.agencyId,request.actor.id,keyHash,requestHash,body.id]);
       if(operation==='task.checklist.create')await db.query(`INSERT INTO task_checklist_creation_receipts(agency_id,actor_id,key_hash,request_hash,task_id,item_id) VALUES($1,$2,$3,$4,$5,$6)`,[request.actor.agencyId,request.actor.id,keyHash,requestHash,request.params.taskId,body.id]);
+      if(operation==='document.content.receive')await sealFirstUpload(db,request.actor,body,keyHash,requestHash,fail);
       if(documentMetadataCreation)await db.query('INSERT INTO claim_document_metadata_creation_receipts(agency_id,actor_id,key_hash,request_hash,claim_id,document_id) VALUES($1,$2,$3,$4,$5,$6)',[request.actor.agencyId,request.actor.id,keyHash,requestHash,request.params.claimId,body.id]);
       if(supportCreation)await db.query('INSERT INTO support_ticket_creation_receipts(agency_id,actor_id,key_hash,request_hash,ticket_id) VALUES($1,$2,$3,$4,$5)',[request.actor.agencyId,request.actor.id,keyHash,requestHash,body.id]);
       if(exportCreation)await db.query('INSERT INTO claim_export_creation_receipts(agency_id,actor_id,operation,key_hash,request_hash,record_id) VALUES($1,$2,$3,$4,$5,$6)',[request.actor.agencyId,request.actor.id,operation,keyHash,requestHash,body.id]);
@@ -2272,7 +2301,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     const {method,zipCode}=request.body;
     const zip=zipCode.replace(/\D/g,'').slice(0,5);
     const agencyId=request.params.agencyId;
-    const normalizedClaim=method==='claim_zip'?request.body.claimNumber.trim().toUpperCase().replace(/[^A-Z0-9]/g,''):null;
+    const normalizedClaim=method==='claim_zip'?normalizeClaimNumber(request.body.claimNumber):null;
     const contactIsEmail=method==='contact_zip_last_name'&&request.body.contact.includes('@');
     const normalizedContact=method!=='contact_zip_last_name'?null:contactIsEmail
       ?request.body.contact.trim().toLowerCase()
@@ -2536,17 +2565,31 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     reply.header('cache-control','private, no-store');
     return page;
   });
-  app.get('/v1/portal/claims/:claimId/welcome',{schema:{operationId:'getPolicyholderClaimWelcomeNotice',security:[{policyholderPortalSession:[]}],params:object({claimId:uuid},['claimId']),querystring:object({language:{type:'string',enum:['en','es'],default:'en'}}),response:{200:portalWelcomeNoticeResponseSchema}}},async(request,reply)=>{
-    const {agencyId,policyholderId}=request.portalIdentity;
-    const welcome=await tx(request,async db=>{
-      const visibility=await readPortalVisibility(db,agencyId);
-      const linked=result((await db.query(`SELECT 1 FROM claims c
+  async function lockPortalClaimRelationship(db,agencyId,claimId,policyholderId){
+    return result((await db.query(`SELECT 1 FROM claims c
         JOIN claim_policyholders cp ON cp.agency_id=c.agency_id AND cp.claim_id=c.id AND cp.policyholder_id=$3
         JOIN policyholders ph ON ph.agency_id=cp.agency_id AND ph.id=cp.policyholder_id AND ph.client_id=c.client_id
         JOIN clients cl ON cl.agency_id=c.agency_id AND cl.id=c.client_id
         JOIN agencies a ON a.id=c.agency_id
         WHERE c.agency_id=$1 AND c.id=$2 AND c.status IN ('open','closed') AND ph.status='active' AND cl.status='active' AND a.status='active'
-        FOR SHARE OF c,cp,ph,cl,a`,[agencyId,request.params.claimId,policyholderId])).rows);
+        FOR SHARE OF c,cp,ph,cl,a`,[agencyId,claimId,policyholderId])).rows);
+  }
+  app.get('/v1/portal/claims/:claimId/scope',{config:{portalClaimScope:true},schema:{
+    operationId:'getPolicyholderClaimScope',security:[{policyholderPortalSession:[]}],params:object({claimId:uuid},['claimId']),
+    response:{200:object({claimId:uuid,visibilityVersion:{type:'integer',minimum:0}},['claimId','visibilityVersion'])}
+  }},async(request)=>{
+    const {agencyId,policyholderId}=request.portalIdentity,{claimId}=request.params;
+    return tx(request,async db=>{
+      const visibility=await readPortalVisibility(db,agencyId);
+      if(!await lockPortalClaimRelationship(db,agencyId,claimId,policyholderId))throw fail(404,'Claim not found.');
+      return {claimId,visibilityVersion:visibility.version};
+    });
+  });
+  app.get('/v1/portal/claims/:claimId/welcome',{schema:{operationId:'getPolicyholderClaimWelcomeNotice',security:[{policyholderPortalSession:[]}],params:object({claimId:uuid},['claimId']),querystring:object({language:{type:'string',enum:['en','es'],default:'en'}}),response:{200:portalWelcomeNoticeResponseSchema}}},async(request,reply)=>{
+    const {agencyId,policyholderId}=request.portalIdentity;
+    const welcome=await tx(request,async db=>{
+      const visibility=await readPortalVisibility(db,agencyId);
+      const linked=await lockPortalClaimRelationship(db,agencyId,request.params.claimId,policyholderId);
       if(!linked||!visibility.progress)throw fail(404,'Claim not found.');
       const row=result((await db.query(`SELECT preview->>'subject' AS subject,preview->>'content' AS content,preview->>'subjectEs' AS "subjectEs",preview->>'contentEs' AS "contentEs",decided_at AS "availableAt"
         FROM approval_requests WHERE agency_id=$1 AND claim_id=$2 AND action_type='email_draft' AND status='approved' AND decided_at IS NOT NULL
@@ -4262,7 +4305,9 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     externalEffects:{type:'array',maxItems:0,items:{type:'string'}},
   },['draftId','version','stageCount','transitionCount','unreachableStages','previewOnly','publishAuthorized','publishEnabled','claimRuntimeChanged','externalEffects']);
   const workflowPublishResponseSchema=object({draft:workflowDraftResponseSchema,workflow:object({id:uuid,version:{type:'integer',minimum:1},status:{type:'string',const:'published'},initialStage:{type:'string',minLength:1,maxLength:40},stages:{type:'array',minItems:1,maxItems:30,items:workflowStageSchema},transitions:{type:'array',maxItems:100,items:workflowTransitionSchema}},['id','version','status','initialStage','stages','transitions']),effectiveForNewClaims:{type:'boolean'},existingClaimsChanged:{type:'boolean',const:false},externalEffects:{type:'array',maxItems:0,items:{type:'string'}}},['draft','workflow','effectiveForNewClaims','existingClaimsChanged','externalEffects']);
-  const workflowVersionSchema=object({id:uuid,version:{type:'integer',minimum:1},status:{type:'string',const:'published'},isCurrent:{type:'boolean'},initialStage:{type:'string',minLength:1,maxLength:40},stages:{type:'array',minItems:1,maxItems:30,items:workflowStageSchema},transitions:{type:'array',maxItems:100,items:workflowTransitionSchema}},['id','version','status','isCurrent','initialStage','stages','transitions']);
+  const workflowVersionSchema=object({id:uuid,version:{type:'integer',minimum:1,maximum:2147483647},status:{type:'string',const:'published'},isCurrent:{type:'boolean'},isLatestInLineage:{type:'boolean'},initialStage:{type:'string',minLength:1,maxLength:40},stages:{type:'array',minItems:1,maxItems:30,items:workflowStageSchema},transitions:{type:'array',maxItems:100,items:workflowTransitionSchema}},['id','version','status','isCurrent','isLatestInLineage','initialStage','stages','transitions']);
+  const workflowIsCurrentSql=(alias='w')=>`NOT EXISTS(SELECT 1 FROM claim_workflows newer WHERE newer.agency_id=${alias}.agency_id AND newer.status='published' AND (newer.version,newer.id)>(${alias}.version,${alias}.id))`;
+  const workflowIsLatestInLineageSql=(alias='w')=>`NOT EXISTS(SELECT 1 FROM claim_workflows newer WHERE newer.agency_id=${alias}.agency_id AND newer.id=${alias}.id AND newer.status='published' AND newer.version>${alias}.version)`;
   const workflowVersionPageSchema=object({items:{type:'array',maxItems:100,items:workflowVersionSchema},nextCursor:{anyOf:[{type:'string',maxLength:500},{type:'null'}]}},['items','nextCursor']);
   const workflowReversionResponseSchema=object({workflow:workflowVersionSchema,restoredFromVersion:{type:'integer',minimum:1},effectiveForNewClaims:{type:'boolean'},existingClaimsChanged:{type:'boolean',const:false},externalEffects:{type:'array',maxItems:0,items:{type:'string'}}},['workflow','restoredFromVersion','effectiveForNewClaims','existingClaimsChanged','externalEffects']);
   const workflowUnreachableStages=(draft)=>{const reachable=new Set([draft.initialStage]);let changed=true;while(changed){changed=false;for(const transition of draft.transitions){if(reachable.has(transition.from)&&!reachable.has(transition.to)){reachable.add(transition.to);changed=true}}}return draft.stages.filter(stage=>!reachable.has(stage.key)).map(stage=>stage.key)};
@@ -4306,7 +4351,8 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       const configuration=validateWorkflowDraft(current);
       const unreachableStages=workflowUnreachableStages(configuration);
       if(unreachableStages.length)throw fail(422,'Every workflow stage must be reachable before publication.');
-      const latest=result((await db.query("SELECT id,version FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1",[request.actor.agencyId])).rows);
+    const latest=result((await db.query("SELECT id,version FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1",[request.actor.agencyId])).rows);
+      if(latest?.version>=2147483647)throw fail(409,'The agency workflow version limit has been reached.');
       const workflowId=latest?.id??randomUUID();
       const workflowVersion=(latest?.version??0)+1;
       await db.query(`INSERT INTO claim_workflows(id,agency_id,version,status,initial_stage,stages,transitions)
@@ -4322,8 +4368,8 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
   app.get('/v1/agency/workflow-versions',{schema:{operationId:'listAgencyWorkflowVersions',summary:'List immutable agency workflow versions',querystring:object({cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:50}}),response:{200:workflowVersionPageSchema}}},async(request,reply)=>{
     if(!requirePermission(request,reply,'workflows.manage'))return;
     const {cursor,filterKey}=decodeBoundCursor(request,request.query.cursor,['version','id'],[request.actor.agencyId]);
-    if(cursor&&(!/^[1-9][0-9]{0,8}$/.test(cursor.version)||!Number.isInteger(Number(cursor.version))||!uuidPattern.test(cursor.id)))throw fail(400,'The cursor is invalid.');
-    const rows=await tx(request,async db=>{if(!await lockCurrentAgencyCapability(db,request.actor,'workflows.manage'))throw fail(403,'Workflow history access changed; refresh and retry.');return (await db.query(`SELECT w.id,w.version,w.status,w.initial_stage AS "initialStage",w.stages,w.transitions,NOT EXISTS(SELECT 1 FROM claim_workflows newer WHERE newer.agency_id=w.agency_id AND newer.id=w.id AND newer.status='published' AND newer.version>w.version) AS "isCurrent" FROM claim_workflows w WHERE w.agency_id=$1 AND w.status='published' AND ($2::integer IS NULL OR (w.version,w.id)<($2::integer,$3::uuid)) ORDER BY w.version DESC,w.id DESC LIMIT $4`,[request.actor.agencyId,cursor?Number(cursor.version):null,cursor?.id??null,(request.query.limit??50)+1])).rows});
+    if(cursor&&(!/^[1-9][0-9]{0,9}$/.test(cursor.version)||!Number.isInteger(Number(cursor.version))||Number(cursor.version)>2147483647||!uuidPattern.test(cursor.id)))throw fail(400,'The cursor is invalid.');
+    const rows=await tx(request,async db=>{if(!await lockCurrentAgencyCapability(db,request.actor,'workflows.manage'))throw fail(403,'Workflow history access changed; refresh and retry.');return (await db.query(`SELECT w.id,w.version,w.status,w.initial_stage AS "initialStage",w.stages,w.transitions,${workflowIsCurrentSql('w')} AS "isCurrent",${workflowIsLatestInLineageSql('w')} AS "isLatestInLineage" FROM claim_workflows w WHERE w.agency_id=$1 AND w.status='published' AND ($2::integer IS NULL OR (w.version,w.id)<($2::integer,$3::uuid)) ORDER BY w.version DESC,w.id DESC LIMIT $4`,[request.actor.agencyId,cursor?Number(cursor.version):null,cursor?.id??null,(request.query.limit??50)+1])).rows});
     const hasMore=rows.length>(request.query.limit??50);if(hasMore)rows.pop();const last=rows.at(-1);
     return {items:rows.map(workflow=>({...workflow,stages:workflow.stages.map(stage=>({...stage,label:stage.label??stage.key}))})),nextCursor:hasMore&&last?encodeBoundCursor({version:String(last.version),id:last.id},filterKey):null};
   });
@@ -4334,17 +4380,20 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     const outcome=await idempotentTx(request,'agency.workflow-version.rollback',201,async db=>{
       if(!await lockCurrentAgencyCapabilities(db,request.actor,['workflows.manage','workflows.publish']))throw fail(403,'Workflow rollback access changed; refresh and retry.');
       await db.query('SELECT id FROM agencies WHERE id=$1 FOR UPDATE',[request.actor.agencyId]);
-      const latest=result((await db.query("SELECT id,version FROM claim_workflows WHERE agency_id=$1 AND id=$2 AND status='published' ORDER BY version DESC LIMIT 1",[request.actor.agencyId,request.params.workflowId])).rows);
-      if(!latest)throw fail(404,'Workflow version not found.');
-      if(latest.version!==expected)throw fail(412,'Published workflow changed; refresh and retry.');
-      if(request.body.targetVersion>=latest.version)throw fail(422,'Choose an earlier published workflow version.');
+      const latestInLineage=result((await db.query("SELECT id,version FROM claim_workflows WHERE agency_id=$1 AND id=$2 AND status='published' ORDER BY version DESC LIMIT 1",[request.actor.agencyId,request.params.workflowId])).rows);
+      if(!latestInLineage)throw fail(404,'Workflow version not found.');
+      if(latestInLineage.version!==expected)throw fail(412,'Published workflow changed; refresh and retry.');
+      if(request.body.targetVersion>=latestInLineage.version)throw fail(422,'Choose an earlier published workflow version.');
       const source=result((await db.query("SELECT id,version,initial_stage AS \"initialStage\",stages,transitions FROM claim_workflows WHERE agency_id=$1 AND id=$2 AND version=$3 AND status='published'",[request.actor.agencyId,request.params.workflowId,request.body.targetVersion])).rows);
       if(!source)throw fail(404,'Earlier workflow version not found.');
       const configuration=validateWorkflowDraft({name:'Workflow version restoration',initialStage:source.initialStage,stages:source.stages.map(stage=>({...stage,label:stage.label??stage.key})),transitions:source.transitions});
       const unreachableStages=workflowUnreachableStages(configuration);if(unreachableStages.length)throw fail(422,'The selected historical version is not publishable.');
-      const nextVersion=latest.version+1;
-      const workflow=result((await db.query(`INSERT INTO claim_workflows(id,agency_id,version,status,initial_stage,stages,transitions) VALUES($1,$2,$3,'published',$4,$5::jsonb,$6::jsonb) RETURNING id,version,status,initial_stage AS "initialStage",stages,transitions,true AS "isCurrent"`,[latest.id,request.actor.agencyId,nextVersion,configuration.initialStage,JSON.stringify(configuration.stages),JSON.stringify(configuration.transitions)])).rows);
-      await audit(db,request,'agency.workflow.reversion_published','claim_workflow',latest.id,{restoredFromVersion:source.version,workflowVersion:nextVersion});
+      const latestAgency=result((await db.query("SELECT id,version FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1",[request.actor.agencyId])).rows);
+      if(!latestAgency)throw fail(404,'Workflow version not found.');
+      if(latestAgency.version>=2147483647)throw fail(409,'The agency workflow version limit has been reached.');
+      const nextVersion=latestAgency.version+1;
+      const workflow=result((await db.query(`INSERT INTO claim_workflows(id,agency_id,version,status,initial_stage,stages,transitions) VALUES($1,$2,$3,'published',$4,$5::jsonb,$6::jsonb) RETURNING id,version,status,initial_stage AS "initialStage",stages,transitions,true AS "isCurrent",true AS "isLatestInLineage"`,[latestInLineage.id,request.actor.agencyId,nextVersion,configuration.initialStage,JSON.stringify(configuration.stages),JSON.stringify(configuration.transitions)])).rows);
+      await audit(db,request,'agency.workflow.reversion_published','claim_workflow',latestInLineage.id,{restoredFromVersion:source.version,workflowVersion:nextVersion});
       return {workflow,restoredFromVersion:source.version,effectiveForNewClaims:true,existingClaimsChanged:false,externalEffects:[]};
     });
     reply.header('etag',`"${outcome.body.workflow.version}"`);return reply.code(outcome.status).send(outcome.body);
@@ -4582,7 +4631,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     // between its calculation and delivery of the historical response.
     const agency=result((await db.query('SELECT id FROM agencies WHERE id=$1 FOR SHARE',[request.actor.agencyId])).rows);
     if(!agency)throw fail(404,'Workflow version not found.');
-    const current=result((await db.query(`SELECT w.id,w.version,w.status,w.initial_stage AS "initialStage",w.stages,w.transitions,NOT EXISTS(SELECT 1 FROM claim_workflows newer WHERE newer.agency_id=w.agency_id AND newer.id=w.id AND newer.status='published' AND newer.version>w.version) AS "isCurrent" FROM claim_workflows w WHERE w.agency_id=$1 AND w.id=$2 AND w.version=$3 AND w.status='published' FOR SHARE OF w`,[request.actor.agencyId,workflow.id,workflow.version])).rows);
+    const current=result((await db.query(`SELECT w.id,w.version,w.status,w.initial_stage AS "initialStage",w.stages,w.transitions,${workflowIsCurrentSql('w')} AS "isCurrent",${workflowIsLatestInLineageSql('w')} AS "isLatestInLineage" FROM claim_workflows w WHERE w.agency_id=$1 AND w.id=$2 AND w.version=$3 AND w.status='published' FOR SHARE OF w`,[request.actor.agencyId,workflow.id,workflow.version])).rows);
     if(!current)throw fail(404,'Workflow version not found.');
     return {workflow:current,restoredFromVersion:response.restoredFromVersion,effectiveForNewClaims:current.isCurrent,existingClaimsChanged:false,externalEffects:[]};
   };
@@ -4595,9 +4644,9 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     const agency=result((await db.query('SELECT id FROM agencies WHERE id=$1 FOR SHARE',[request.actor.agencyId])).rows);
     if(!agency)throw fail(404,'Workflow publication not found.');
     const draft=result((await db.query(`SELECT ${workflowDraftProjection} FROM agency_workflow_drafts WHERE agency_id=$1 AND id=$2 AND status='published' FOR SHARE`,[request.actor.agencyId,draftId])).rows);
-    const current=result((await db.query(`SELECT w.id,w.version,w.status,w.initial_stage AS "initialStage",w.stages,w.transitions,NOT EXISTS(SELECT 1 FROM claim_workflows newer WHERE newer.agency_id=w.agency_id AND newer.id=w.id AND newer.status='published' AND newer.version>w.version) AS "isCurrent" FROM claim_workflows w WHERE w.agency_id=$1 AND w.id=$2 AND w.version=$3 AND w.status='published' FOR SHARE OF w`,[request.actor.agencyId,workflow.id,workflow.version])).rows);
+    const current=result((await db.query(`SELECT w.id,w.version,w.status,w.initial_stage AS "initialStage",w.stages,w.transitions,${workflowIsCurrentSql('w')} AS "isCurrent",${workflowIsLatestInLineageSql('w')} AS "isLatestInLineage" FROM claim_workflows w WHERE w.agency_id=$1 AND w.id=$2 AND w.version=$3 AND w.status='published' FOR SHARE OF w`,[request.actor.agencyId,workflow.id,workflow.version])).rows);
     if(!draft||!current)throw fail(404,'Workflow publication not found.');
-    const {isCurrent,...published}=current;
+    const {isCurrent,isLatestInLineage,...published}=current;
     return {...response,draft,workflow:published,effectiveForNewClaims:isCurrent,existingClaimsChanged:false,externalEffects:[]};
   };
   async function lockWorkflowActivationAuthority(db,request,refs,exclusive=false){
@@ -5123,13 +5172,42 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       return row;
     });
   };
-  const runImportPreviewFromRows=async(db,request,body,rows)=>{
-    const existing=(await db.query("SELECT claim_number AS \"claimNumber\",'Claim OCS existente'::text AS reference FROM claims WHERE agency_id=$1 AND claim_number IS NOT NULL",[request.actor.agencyId])).rows;
+  const importMappedVersionsSchema={type:'array',minItems:1,maxItems:50,items:object({id:uuid,version:{type:'integer',minimum:1,maximum:2147483647}},['id','version'])};
+  const runImportPreviewFromRows=async(db,request,body,rows,compareVersions=false)=>{
+    const expected=body.mappedFieldVersions;
+    if(expected){
+      // Pin the reviewed definitions through preview and, for creation, through staging.
+      const locked=await db.query(`SELECT id FROM agency_custom_fields
+        WHERE agency_id=$1 AND id=ANY($2::uuid[]) AND status='active'
+          AND ($3='agency_admin' OR (classification<>'restricted' AND $3=ANY(read_roles) AND $3=ANY(write_roles)))
+        ORDER BY id FOR SHARE`,[request.actor.agencyId,expected.map(field=>field.id),request.actor.role]);
+      if(locked.rowCount!==expected.length)throw fail(412,'Reviewed import fields changed; review the current field definitions.');
+    }
     const raw=(await db.query("SELECT "+customFieldProjection+" FROM agency_custom_fields WHERE agency_id=$1 AND status='active' ORDER BY entity_type,sort_order,id",[request.actor.agencyId])).rows;
     const fields=raw.map(field=>{const projected=projectCustomFieldDefinition(field,request.actor.role);return projected?{...projected,canEdit:request.actor.role==='agency_admin'||field.writeRoles?.includes(request.actor.role)===true}:null}).filter(Boolean);
-    const previewInput={rows,mapping:body.mapping,customFieldDefinitions:fields,customFieldMapping:body.customFieldMapping??{},existingClaims:existing};
+    if(expected){
+      const revisions=new Map(expected.map(field=>[field.id.toLowerCase(),field.version]));
+      const mapping=body.customFieldMapping??{};
+      const columns=Object.entries(mapping).flatMap(([entity,targets])=>{
+        if(!['client','claim'].includes(entity)||!targets||typeof targets!=='object'||Array.isArray(targets))throw fail(422,'Invalid versioned import field mapping.');
+        return Object.entries(targets).map(([key,column])=>{
+          if(typeof column!=='string'||!column.length||column.length>100)throw fail(422,'Invalid versioned import column.');
+          return entity+':'+key;
+        });
+      });
+      const mapped=fields.filter(field=>field.canEdit&&columns.includes(field.entityType+':'+field.fieldKey));
+      if(revisions.size!==expected.length||mapped.length!==columns.length||mapped.length!==expected.length||mapped.some(field=>revisions.get(field.id)!==field.version))throw fail(412,'Reviewed import fields changed; review the current field definitions.');
+    }
+    const previewInput={rows,mapping:body.mapping,customFieldDefinitions:fields,customFieldMapping:body.customFieldMapping??{}};
     const initial=previewClaimImport(previewInput);const sourceIds=initial.rows.map(row=>row.sourceRecordId).filter(Boolean);
     if(initial.rows.some(row=>row.mortgage)&&!await canReadMortgageInScope(db,request.actor))throw fail(403,'Mortgage metadata intake requires Admin or Mortgage visibility for this role.');
+    // Use the same expression as the tenant's unique index and approval check.
+    const claimNumbers=[...new Set(initial.rows.map(row=>row.claim.claimNumber).filter(Boolean))];
+    const existingClaims=claimNumbers.length?(await db.query(`SELECT claim_number AS "claimNumber",'Claim OCS existente'::text AS reference
+      FROM claims WHERE agency_id=$1 AND claim_number IS NOT NULL
+        AND upper(regexp_replace(claim_number,'[^A-Za-z0-9]','','g'))=ANY(ARRAY(
+          SELECT upper(regexp_replace(number,'[^A-Za-z0-9]','','g')) FROM unnest($2::text[]) AS input(number)
+        ))`,[request.actor.agencyId,claimNumbers])).rows:[];
     const imported=sourceIds.length?(await db.query(`SELECT isr.source_record_id,isr.source_version,b.status,b.created_at
       FROM import_source_records isr JOIN import_batches b ON b.agency_id=isr.agency_id AND b.id=isr.batch_id
       WHERE isr.agency_id=$1 AND isr.source=$2 AND isr.source_record_id=ANY($3::text[])
@@ -5144,9 +5222,19 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       const history=historyBySourceId.get(sourceRecordId)??[];
       if(history.some(prior=>prior.status!=='reversed'||!sourceVersion||prior.source_version===sourceVersion))blockedSourceIds.push(sourceRecordId);
     }
-    const preview=previewClaimImport({...previewInput,previouslyImportedSourceRecordIds:[...new Set(blockedSourceIds)]});
+    const preview=previewClaimImport({...previewInput,existingClaims,previouslyImportedSourceRecordIds:[...new Set(blockedSourceIds)]});
     return {...preview,rows:preview.rows.map(row=>{
       const history=historyBySourceId.get(row.sourceRecordId)??[];
+      if(compareVersions && history.length){
+        // An applied import owns the identity. For reversed history, prefer the
+        // exact revision which blocks replay, then the latest recorded revision.
+        const prior=history.find(item=>item.status==='applied')
+          ??history.find(item=>row.sourceVersion && item.source_version===row.sourceVersion)
+          ??history[0];
+        const relation=!prior.source_version || !row.sourceVersion ? 'unknown'
+          : prior.source_version===row.sourceVersion ? 'same' : 'changed';
+        return {...row,versionComparison:{relation,batchStatus:prior.status}};
+      }
       const comparison=history.find(prior=>prior.status!=='reversed')??history[0];
       const previousVersion=comparison?.source_version;
       if(!previousVersion||!row.sourceVersion||previousVersion===row.sourceVersion)return row;
@@ -5157,7 +5245,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     })};
   };
   const runImportPreview=(db,request,body)=>runImportPreviewFromRows(db,request,body,validatedImportSourceRows(body));
-  const runProviderImportPreview=async(db,request,source,rows)=>{
+  const runProviderImportPreview=async(db,request,source,rows,compareVersions=false)=>{
     for(const entityType of ['claim','client'])await lockCustomFieldSchema(db,request.actor.agencyId,entityType);
     const mapping=await readProviderImportFieldMapping(db,request.actor.agencyId,source,{unavailableStatus:409});
     if(mapping.mappings.length){
@@ -5183,7 +5271,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     });
     const customFieldMapping={client:{},claim:{}};
     for(const field of mapping.mappings)customFieldMapping[field.entityType][field.fieldKey]=`ocs_${field.entityType}_${field.fieldKey}`;
-    const preview=await runImportPreviewFromRows(db,request,{source,mapping:Object.fromEntries(['sourceRecordId','sourceVersion','claimNumber','customerName','lossDate','lossType','propertyAddress','propertyCity','propertyRegion','propertyPostalCode','mortgageLenderName','mortgageLoanStatus','mortgageEscrowStatus','mortgageLastVerifiedOn'].map(field=>[field,field])),customFieldMapping},internalRows);
+    const preview=await runImportPreviewFromRows(db,request,{source,mapping:Object.fromEntries(['sourceRecordId','sourceVersion','claimNumber','customerName','lossDate','lossType','propertyAddress','propertyCity','propertyRegion','propertyPostalCode','mortgageLenderName','mortgageLoanStatus','mortgageEscrowStatus','mortgageLastVerifiedOn'].map(field=>[field,field])),customFieldMapping},internalRows,compareVersions);
     return {...preview,mappingVersion:mapping.version,mappedFieldVersions:mapping.mappings.map(field=>({id:field.fieldId,version:field.fieldVersion})).sort((a,b)=>a.id.localeCompare(b.id))};
   };
   const importCustomFieldValuesResponseSchema={type:'object',additionalProperties:{type:['string','number','boolean']}};
@@ -5191,7 +5279,10 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
   const importMortgageSchema={anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['lenderName','loanStatus','escrowStatus','lastVerifiedOn'],properties:{lenderName:{type:'string',maxLength:160},loanStatus:{type:'string',enum:['active','paid_off','unknown']},escrowStatus:{type:'string',enum:['escrowed','not_escrowed','unknown']},lastVerifiedOn:{anyOf:[{type:'string',format:'date'},{type:'null'}]}}}]};
   const importPreviewRowResponseSchema=object({rowNumber:{type:'integer',minimum:1},sourceRecordId:{type:'string',maxLength:128},sourceVersion:{anyOf:[{type:'string',maxLength:128},{type:'null'}]},status:{type:'string',enum:['new_candidate','existing_match','conflict','invalid','already_imported']},existingReference:{anyOf:[{type:'string'},{type:'null'}]},issues:{type:'array',items:{type:'string'}},client:object({displayName:{type:'string',maxLength:160},customFields:importCustomFieldValuesResponseSchema,customFieldReview:importCustomFieldReviewSchema},['displayName','customFields','customFieldReview']),property:object({addressLine1:{type:'string',maxLength:200},city:{type:'string',maxLength:100},region:{type:'string',maxLength:2},postalCode:{type:'string',maxLength:16}},['addressLine1','city','region','postalCode']),claim:object({claimNumber:{type:'string',maxLength:120},customerName:{type:'string',maxLength:160},lossDate:{type:'string',maxLength:10},lossType:{type:'string',enum:['','water','mold','wind','hurricane','fire','other']},region:{type:'string',maxLength:2},customFields:importCustomFieldValuesResponseSchema,customFieldReview:importCustomFieldReviewSchema},['claimNumber','customerName','lossDate','lossType','region','customFields','customFieldReview']),policyholders:{type:'array',maxItems:10,items:{type:'string',maxLength:200}},mortgage:importMortgageSchema},['rowNumber','sourceRecordId','sourceVersion','status','existingReference','issues','client','property','claim','policyholders','mortgage']);
   const importPreviewResponseSchema=object({source:{type:'string',enum:['ClaimWizard','Airtable','Google Sheets']},synthetic:{type:'boolean'},externalServices:{type:'boolean',const:false},rows:{type:'array',maxItems:100,items:importPreviewRowResponseSchema},counts:object({new_candidate:{type:'integer',minimum:0},existing_match:{type:'integer',minimum:0},conflict:{type:'integer',minimum:0},invalid:{type:'integer',minimum:0},already_imported:{type:'integer',minimum:0}},['new_candidate','existing_match','conflict','invalid','already_imported']),importableCount:{type:'integer',minimum:0},requiresReview:{type:'integer',minimum:0}},['source','synthetic','externalServices','rows','counts','importableCount','requiresReview']);
-  const providerImportPreviewResponseSchema=object({...importPreviewResponseSchema.properties,mappingVersion:{type:'integer',minimum:1},mappedFieldVersions:{type:'array',maxItems:50,items:object({id:uuid,version:{type:'integer',minimum:1}},['id','version'])}},[...importPreviewResponseSchema.required,'mappingVersion','mappedFieldVersions']);
+  const providerImportPreviewResponseSchema=object({...importPreviewResponseSchema.properties,
+    rows:{...importPreviewResponseSchema.properties.rows,items:object({...importPreviewRowResponseSchema.properties,
+      versionComparison:object({relation:{type:'string',enum:['same','changed','unknown']},batchStatus:{type:'string',enum:['applied','reversed']}},['relation','batchStatus'])
+    },importPreviewRowResponseSchema.required)},mappingVersion:{type:'integer',minimum:1},mappedFieldVersions:{type:'array',maxItems:50,items:object({id:uuid,version:{type:'integer',minimum:1}},['id','version'])}},[...importPreviewResponseSchema.required,'mappingVersion','mappedFieldVersions']);
   const importBatchItemFromPreview=item=>{const {customFieldReview:clientReview,...client}=item.client;const {customFieldReview:claimReview,...claim}=item.claim;return {...item,client,claim}};
   const importRecordResponseSchema=object({source:{type:'string',enum:['ClaimWizard','Airtable','Google Sheets']},sourceRecordId:{type:'string',minLength:1,maxLength:128},sourceVersion:{anyOf:[{type:'string',maxLength:128},{type:'null'}]},claimId:{anyOf:[uuid,{type:'null'}]},claimNumber:{type:'string'},claimStatus:{type:'string'},clientName:{type:'string'},importedAt:{type:'string',format:'date-time'},approvedAt:{type:'string',format:'date-time'},reversed:{type:'boolean'}},['source','sourceRecordId','sourceVersion','claimId','claimNumber','claimStatus','clientName','importedAt','approvedAt','reversed']);
   const importRecordPageResponseSchema=object({items:{type:'array',maxItems:100,items:importRecordResponseSchema},nextCursor:{anyOf:[{type:'string'},{type:'null'}]}},['items','nextCursor']);
@@ -5216,11 +5307,20 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
   const importPageReviewPageSchema=object({items:{type:'array',maxItems:100,items:importPageReviewSchema},nextCursor:{anyOf:[{type:'string',maxLength:500},{type:'null'}]},synthetic:{type:'boolean',const:true},externalServices:{type:'boolean',const:false}},['items','nextCursor','synthetic','externalServices']);
   const providerImportCandidateSchema=object({sourceRecordId:{type:'string',minLength:1,maxLength:128},sourceVersion:{type:'string',maxLength:128},claimNumber:{type:'string',maxLength:120},customerName:{type:'string',maxLength:160},lossDate:{type:'string',maxLength:10},lossType:{type:'string',maxLength:80},propertyAddress:{type:'string',maxLength:200},propertyCity:{type:'string',maxLength:100},propertyRegion:{type:'string',maxLength:2},propertyPostalCode:{type:'string',maxLength:16},policyholders:{type:'array',maxItems:10,items:{type:'string',maxLength:200}},mortgageLenderName:{type:'string',maxLength:160},mortgageLoanStatus:{type:'string',maxLength:16},mortgageEscrowStatus:{type:'string',maxLength:20},mortgageLastVerifiedOn:{type:'string',maxLength:10}},['sourceRecordId']);
   const providerImportConversionSummarySchema={anyOf:[{type:'null'},object({batchId:uuid,status:{type:'string',enum:['draft','pending','applied','rejected','cancelled','reversed']},version:{type:'integer',minimum:1},itemCount:{type:'integer',minimum:1,maximum:100},updatedAt:{type:'string',format:'date-time'},decidedAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]}},['batchId','status','version','itemCount','updatedAt','decidedAt'])]};
+  const providerImportProposalSummarySchema=object({
+    id:uuid,source:importCheckpointSource,checkpointVersion:{type:'integer',minimum:1},snapshotGeneration:{type:'integer',minimum:1},
+    itemCount:{type:'integer',minimum:1,maximum:100},status:{type:'string',enum:['pending_review','stale']},
+    createdAt:{type:'string',format:'date-time'},conversion:providerImportConversionSummarySchema,
+  },['id','source','checkpointVersion','snapshotGeneration','itemCount','status','createdAt','conversion']);
+  const providerImportProposalSummaryPageSchema=object({
+    items:{type:'array',maxItems:100,items:providerImportProposalSummarySchema},
+    nextCursor:{anyOf:[{type:'string',maxLength:500},{type:'null'}]},
+  },['items','nextCursor']);
   const providerImportProposalSchema=object({id:uuid,source:importCheckpointSource,pageKey:{type:'string',pattern:'^[a-f0-9]{64}$'},checkpointVersion:{type:'integer',minimum:1},snapshotGeneration:{type:'integer',minimum:1},items:{type:'array',minItems:1,maxItems:100,items:providerImportCandidateSchema},itemCount:{type:'integer',minimum:1,maximum:100},status:{type:'string',enum:['pending_review','stale']},createdAt:{type:'string',format:'date-time'},conversion:providerImportConversionSummarySchema},['id','source','pageKey','checkpointVersion','snapshotGeneration','items','itemCount','status','createdAt','conversion']);
   const providerImportProposalPageSchema=object({items:{type:'array',maxItems:100,items:providerImportProposalSchema},nextCursor:{anyOf:[{type:'string',maxLength:500},{type:'null'}]}},['items','nextCursor']);
   const providerSyncRestartRequestSchema=object({id:uuid,source:importCheckpointSource,expectedCheckpointVersion:{type:'integer',minimum:1},status:{type:'string',enum:['pending','completed','superseded']},completedGeneration:{anyOf:[{type:'integer',minimum:1},{type:'null'}]},requestedAt:{type:'string',format:'date-time'},updatedAt:{type:'string',format:'date-time'},externalServices:{type:'boolean',const:false}},['id','source','expectedCheckpointVersion','status','completedGeneration','requestedAt','updatedAt','externalServices']);
   const providerImportAttemptSchema=object({count:{type:'integer',minimum:0},result:{type:'string',enum:['never_run','running','succeeded','source_changed','failed']},startedAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]},finishedAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]}},['count','result','startedAt','finishedAt']);
-  const providerImportSourceStatusPageSchema=object({items:{type:'array',maxItems:3,items:object({source:importCheckpointSource,status:{type:'string',enum:['ready','source_changed']},sourceChangedAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]},checkpointVersion:{type:'integer',minimum:1},snapshotGeneration:{type:'integer',minimum:1},attempt:providerImportAttemptSchema,restartRequest:{anyOf:[providerSyncRestartRequestSchema,{type:'null'}]},updatedAt:{type:'string',format:'date-time'}},['source','status','sourceChangedAt','checkpointVersion','snapshotGeneration','attempt','restartRequest','updatedAt'])}},['items']);
+  const providerImportSourceStatusPageSchema=object({items:{type:'array',maxItems:3,items:object({source:importCheckpointSource,status:{type:'string',enum:['ready','source_changed']},sourceChangedAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]},checkpointVersion:{type:'integer',minimum:1},snapshotGeneration:{type:'integer',minimum:1},attempt:providerImportAttemptSchema,exportClosed:{type:'boolean',const:true},restartRequest:{anyOf:[providerSyncRestartRequestSchema,{type:'null'}]},updatedAt:{type:'string',format:'date-time'}},['source','status','sourceChangedAt','checkpointVersion','snapshotGeneration','attempt','restartRequest','updatedAt'])}},['items']);
   const importCheckpointSelect='agency_id AS "agencyId",source,status,cursor,cursor_expires_at AS "cursorExpiresAt",version,page_count AS "pageCount",consecutive_failures AS "consecutiveFailures",retry_exhausted AS "retryExhausted",next_retry_at AS "nextRetryAt",last_page_key AS "lastPageKey",last_consumed_cursor AS "lastConsumedCursor",updated_at AS "updatedAt"';
   const importCheckpointProjection=item=>{const {lastConsumedCursor,...publicItem}=item;return {...publicItem,cursorExpiresAt:new Date(item.cursorExpiresAt).toISOString(),nextRetryAt:item.nextRetryAt?new Date(item.nextRetryAt).toISOString():null,updatedAt:new Date(item.updatedAt).toISOString(),synthetic:true,externalServices:false}};
   const importPageReviewSelect='agency_id AS "agencyId",source,checkpoint_cursor AS cursor,checkpoint_version AS "checkpointVersion",page_key AS "pageKey",source_version AS "sourceVersion",version_state AS "versionState",status,version,counts,fields,decisions,pending_field_count AS "pendingFieldCount",resolved_field_count AS "resolvedFieldCount",updated_at AS "updatedAt"';
@@ -5231,11 +5331,21 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     if(!requirePermission(request,reply,'agency.access.manage'))return;
     return tx(request,async db=>{if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage']))throw fail(403,'Import checkpoint access changed; refresh and retry.');const rows=(await db.query('SELECT '+importCheckpointSelect+' FROM import_sync_checkpoints WHERE agency_id=$1 ORDER BY source',[request.actor.agencyId])).rows;return {items:rows.map(importCheckpointProjection),synthetic:true,externalServices:false}});
   });
+  async function lockProviderReviewMember(db,actor){
+    const member=await db.query('SELECT app_lock_personal_claim_view_member($1,$2) AS active',[actor.membershipId,actor.role]);
+    if(member.rows[0]?.active!==true)throw fail(403,'Provider export review access changed.');
+  }
   app.get('/v1/import-center/provider-sync-status',{schema:{operationId:'listProviderImportSourceStatuses',response:{200:providerImportSourceStatusPageSchema}}},async(request,reply)=>{
     if(!requirePermission(request,reply,'agency.access.manage'))return;
     const page=await tx(request,async db=>{
       if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage']))throw fail(403,'Provider source status access changed; refresh and retry.');
-      const items=(await db.query(`SELECT s.source,s.status,s.source_changed_at AS "sourceChangedAt",
+      const includeClosure=request.headers['x-ocs-export-closure']==='1';
+      if(includeClosure)await lockProviderReviewMember(db,request.actor);
+      const closureColumn=includeClosure?`s.source='ClaimWizard' AND s.status='ready' AND EXISTS (
+        SELECT 1 FROM public.provider_import_review_proposals p WHERE p.agency_id=s.agency_id
+          AND p.source=s.source AND p.snapshot_generation=s.snapshot_generation
+          AND p.checkpoint_version=s.checkpoint_version-1 AND p.export_end IS NOT NULL) AS "exportClosed",`:'';
+      const items=(await db.query(`SELECT ${closureColumn} s.source,s.status,s.source_changed_at AS "sourceChangedAt",
           s.checkpoint_version AS "checkpointVersion",s.snapshot_generation AS "snapshotGeneration",s.updated_at AS "updatedAt",
           s.attempt_count AS "attemptCount",s.last_attempt_result AS "lastAttemptResult",
           s.last_attempt_started_at AS "lastAttemptStartedAt",s.last_attempt_finished_at AS "lastAttemptFinishedAt",
@@ -5247,7 +5357,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
           FROM public.provider_import_sync_restart_requests WHERE agency_id=s.agency_id AND source=s.source
           ORDER BY requested_at DESC,id DESC LIMIT 1) r ON true
         WHERE s.agency_id=$1 ORDER BY s.source`,[request.actor.agencyId])).rows;
-      return {items:items.map(item=>({source:item.source,status:item.status,sourceChangedAt:item.sourceChangedAt?new Date(item.sourceChangedAt).toISOString():null,checkpointVersion:item.checkpointVersion,snapshotGeneration:item.snapshotGeneration,attempt:{count:item.attemptCount,result:item.lastAttemptResult,startedAt:item.lastAttemptStartedAt?new Date(item.lastAttemptStartedAt).toISOString():null,finishedAt:item.lastAttemptFinishedAt?new Date(item.lastAttemptFinishedAt).toISOString():null},restartRequest:item.restartRequestId?{id:item.restartRequestId,source:item.source,expectedCheckpointVersion:item.restartExpectedCheckpointVersion,status:item.restartStatus,completedGeneration:item.restartCompletedGeneration,requestedAt:new Date(item.restartRequestedAt).toISOString(),updatedAt:new Date(item.restartUpdatedAt).toISOString(),externalServices:false}:null,updatedAt:new Date(item.updatedAt).toISOString()}))};
+      return {items:items.map(item=>({...item.exportClosed && {exportClosed:true},source:item.source,status:item.status,sourceChangedAt:item.sourceChangedAt?new Date(item.sourceChangedAt).toISOString():null,checkpointVersion:item.checkpointVersion,snapshotGeneration:item.snapshotGeneration,attempt:{count:item.attemptCount,result:item.lastAttemptResult,startedAt:item.lastAttemptStartedAt?new Date(item.lastAttemptStartedAt).toISOString():null,finishedAt:item.lastAttemptFinishedAt?new Date(item.lastAttemptFinishedAt).toISOString():null},restartRequest:item.restartRequestId?{id:item.restartRequestId,source:item.source,expectedCheckpointVersion:item.restartExpectedCheckpointVersion,status:item.restartStatus,completedGeneration:item.restartCompletedGeneration,requestedAt:new Date(item.restartRequestedAt).toISOString(),updatedAt:new Date(item.restartUpdatedAt).toISOString(),externalServices:false}:null,updatedAt:new Date(item.updatedAt).toISOString()}))};
     });
     reply.header('cache-control','private, no-store');return page;
   });
@@ -5257,11 +5367,12 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     const created=await tx(request,async db=>{
       if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage']))throw fail(403,'Provider restart access changed; refresh and retry.');
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${request.actor.agencyId}:provider-sync-restart:${request.body.source}`]);
-      const current=result((await db.query(`SELECT status,checkpoint_version AS "checkpointVersion"
+      const current=result((await db.query(`SELECT status,checkpoint_version AS "checkpointVersion",snapshot_generation AS "snapshotGeneration"
         FROM public.provider_import_source_status WHERE agency_id=$1 AND source=$2`,[request.actor.agencyId,request.body.source])).rows);
       if(!current)throw fail(404,'Provider source status not found.');
       if(current.checkpointVersion!==expected)throw fail(412,'Provider checkpoint changed; refresh before requesting a restart.');
-      if(current.status!=='source_changed')throw fail(409,'A fresh provider snapshot can be requested only after the source changes.');
+      if(current.status==='ready' && request.body.source==='ClaimWizard')await lockProviderReviewMember(db,request.actor);
+      if(current.status!=='source_changed' && !await isClosedClaimWizardHead(db,request.actor.agencyId,request.body.source,current))throw fail(409,'The source must change or the current ClaimWizard export must be closed.');
       const pending=result((await db.query(`SELECT id,source,expected_checkpoint_version AS "expectedCheckpointVersion",status,
           completed_generation AS "completedGeneration",requested_at AS "requestedAt",updated_at AS "updatedAt"
           FROM public.provider_import_sync_restart_requests WHERE agency_id=$1 AND source=$2 AND status='pending'`,[request.actor.agencyId,request.body.source])).rows);
@@ -5276,10 +5387,68 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     });
     reply.header('cache-control','private, no-store');return {...created,requestedAt:new Date(created.requestedAt).toISOString(),updatedAt:new Date(created.updatedAt).toISOString(),externalServices:false};
   });
-  app.get('/v1/import-center/provider-sync-proposals',{schema:{querystring:object({source:importCheckpointSource,cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}},['source']),response:{200:providerImportProposalPageSchema}}},async(request,reply)=>{
-    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
-    const {cursor,filterKey}=decodeBoundCursor(request,request.query.cursor,['createdAt','id'],[request.query.source]);
+  const providerProposalQuery=object({source:importCheckpointSource,cursor:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}},['source']);
+  const proposalSummaryQuery=object({...providerProposalQuery.properties,selection:{type:'string',enum:['partial',...providerExceptionSelections]}},['source']);
+  function providerProposalCursor(request,selection,mortgageVisible) {
+    const filters=selection?[request.query.source,selection]:[request.query.source];
+    if(providerExceptionSelections.includes(selection))filters.push(mortgageVisible?'mortgage-visible':'mortgage-hidden');
+    const page=decodeBoundCursor(request,request.query.cursor,['createdAt','id'],filters);
+    const {cursor}=page;
     if(cursor&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.createdAt)||!Number.isFinite(Date.parse(cursor.createdAt))||!uuidPattern.test(cursor.id)))throw fail(400,'The provider import review cursor is invalid.');
+    return page;
+  }
+  const generationNumber={type:'integer',minimum:1,maximum:2147483647};
+  const absenceQuery=object({previousGeneration:generationNumber,currentGeneration:generationNumber,
+    cursor:{type:'string',minLength:1,maxLength:500},limit:{type:'integer',minimum:1,maximum:100,default:25}},
+    ['previousGeneration','currentGeneration']);
+  const absencePage=object({previousGeneration:generationNumber,currentGeneration:generationNumber,
+    items:{type:'array',maxItems:100,items:object({proposalId:uuid,rowNumber:{type:'integer',minimum:1,maximum:100}},['proposalId','rowNumber'])},
+    ambiguousMissing:{type:'integer',minimum:0},nextCursor:{anyOf:[{type:'string',maxLength:500},{type:'null'}]}},
+    ['previousGeneration','currentGeneration','items','ambiguousMissing','nextCursor']);
+  app.get('/v1/import-center/claimwizard-export-absences',{schema:{operationId:'listClaimWizardExportAbsences',querystring:absenceQuery,response:{200:absencePage}}},async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    return tx(request,async db=>{
+      const actor=request.actor;
+      await lockProviderReviewMember(db,actor);
+      if(!await lockCurrentAgencyCapabilities(db,actor,['agency.access.manage','clients.read','claims.read'])
+        || !await canReadMortgageInScope(db,actor,actor.agencyId,true))throw fail(403,'Provider export review access changed.');
+      const {previousGeneration,currentGeneration,limit}=request.query;
+      if(previousGeneration>=currentGeneration)throw fail(400,'Select an earlier and a later generation.');
+      const {cursor,filterKey}=decodeBoundCursor(request,request.query.cursor,['offset'],[actor.agencyId,previousGeneration,currentGeneration]);
+      const offset=cursor?Number(cursor.offset):0;
+      if(!Number.isSafeInteger(offset)||offset<0||offset>10000)throw fail(400,'The cursor is invalid.');
+      let comparison;
+      try {
+        comparison=await compareStoredClaimWizardExports(db,actor.agencyId,previousGeneration,currentGeneration);
+      } catch(error) {
+        if(error instanceof CoverageError)throw fail(409,'The selected exports could not be verified.');
+        throw error;
+      }
+      const items=comparison.absentForReview.slice(offset,offset+limit);
+      const next=offset+items.length;
+      return {previousGeneration,currentGeneration,items,ambiguousMissing:comparison.ambiguousMissing,
+        nextCursor:next<comparison.absentForReview.length?encodeBoundCursor({offset:String(next)},filterKey):null};
+    });
+  });
+  app.get('/v1/import-center/provider-sync-proposal-summaries',{schema:{operationId:'listProviderImportProposalSummaries',querystring:proposalSummaryQuery,response:{200:providerImportProposalSummaryPageSchema}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    const page=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read']))throw fail(403,'Provider import review access changed; refresh and retry.');
+      const selection=request.query.selection;
+      const mortgageVisible=providerExceptionSelections.includes(selection) && await canReadMortgageInScope(db,request.actor);
+      const {cursor,filterKey}=providerProposalCursor(request,selection,mortgageVisible);
+      const stored=await readProviderImportProposalSummaries({
+        database:db,agencyId:request.actor.agencyId,source:request.query.source,selection,mortgageVisible,
+        beforeCreatedAt:cursor?.createdAt??null,beforeId:cursor?.id??null,limit:request.query.limit??25,
+      });
+      return {items:stored.items,nextCursor:stored.nextCursor?encodeBoundCursor(stored.nextCursor,filterKey):null};
+    });
+    reply.header('cache-control','private, no-store');return page;
+  });
+  app.get('/v1/import-center/provider-sync-proposals',{schema:{querystring:providerProposalQuery,response:{200:providerImportProposalPageSchema}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    const {cursor,filterKey}=providerProposalCursor(request);
     const page=await tx(request,async db=>{
       if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read']))throw fail(403,'Provider import review access changed; refresh and retry.');
       const mortgageVisible=await canReadMortgageInScope(db,request.actor);
@@ -5308,10 +5477,161 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
         WHERE p.agency_id=$1 AND p.id=$2`,[request.actor.agencyId,request.params.proposalId])).rows);
       if(!proposal)throw fail(404,'Provider import review proposal not found.');if(proposal.checkpointVersion!==expected||proposal.snapshotGeneration!==proposal.currentSnapshotGeneration)throw fail(412,'Provider proposal belongs to an obsolete snapshot; refresh it before previewing.');
       if(!Array.isArray(proposal.items)||proposal.items.length<1||proposal.items.length>100)throw fail(409,'Provider proposal content is unavailable.');
-      const resultPreview=await runProviderImportPreview(db,request,proposal.source,proposal.items);
+      const resultPreview=await runProviderImportPreview(db,request,proposal.source,proposal.items,proposal.source==='ClaimWizard' && request.headers['x-ocs-source-version-comparison']==='1');
       return {...resultPreview,source:proposal.source,synthetic:true,externalServices:false};
     });
     reply.header('cache-control','private, no-store').header('etag',`"${preview.mappingVersion}"`);return preview;
+  });
+  async function ensureProviderRowsUnstaged(db,request,proposal,items) {
+      const sourceRecordIds=items.map(item=>item.sourceRecordId);
+      const duplicate=(await db.query(`SELECT 1 FROM import_source_records isr JOIN import_batches prior ON prior.agency_id=isr.agency_id AND prior.id=isr.batch_id
+        JOIN jsonb_array_elements($4::jsonb) incoming ON incoming->>'sourceRecordId'=isr.source_record_id
+        WHERE isr.agency_id=$1 AND isr.source=$2 AND (prior.status<>'reversed' OR NULLIF(incoming->>'sourceVersion','') IS NULL OR isr.source_version=incoming->>'sourceVersion')
+        UNION ALL SELECT 1 FROM import_batches b CROSS JOIN LATERAL jsonb_array_elements(b.items) i
+        WHERE b.agency_id=$1 AND b.source=$2 AND b.status IN ('draft','pending') AND i->>'sourceRecordId'=ANY($3::text[]) LIMIT 1`,[request.actor.agencyId,proposal.source,sourceRecordIds,JSON.stringify(items.map(item=>({sourceRecordId:item.sourceRecordId,sourceVersion:item.sourceVersion})))] )).rowCount;
+      if(duplicate)throw fail(409,'A provider source record is active, unchanged, or already staged. A different source revision requires all prior imports to be reversed first.');
+  }
+  async function createProviderDraft(db,request,proposal,items,clientMatches) {
+      const fieldVersions=(await db.query("SELECT id,version FROM agency_custom_fields WHERE agency_id=$1 AND status='active' ORDER BY id",[request.actor.agencyId])).rows;
+      const staged=items.map(item=>{const candidate=importBatchItemFromPreview(item);const clientMatch=clientMatches.get(candidate.sourceRecordId)??null;return {sourceRecordId:candidate.sourceRecordId,sourceVersion:candidate.sourceVersion,client:candidate.client,clientMatch,clientDecision:clientMatch?'match_existing':'create_new',property:candidate.property,claim:candidate.claim,policyholders:candidate.policyholders??[candidate.client.displayName],mortgage:candidate.mortgage,fieldVersions}});
+      const batchId=randomUUID();const created=result((await db.query("INSERT INTO import_batches(id,agency_id,source,source_mode,status,items,item_count,created_by) VALUES($1,$2,$3,'provider_sync_review','draft',$4::jsonb,$5,$6) RETURNING "+importBatchSelect,[batchId,request.actor.agencyId,proposal.source,JSON.stringify(staged),staged.length,request.actor.id])).rows);
+      return created;
+  }
+  const reviewedSchemas=reviewedProviderSchemas(object,uuid);
+  const reviewedConversion=createReviewedProviderConversion({fail,canonical,clientScopeSql,canReadMortgageInScope,runProviderImportPreview,
+    ensureProviderRowsUnstaged,createProviderDraft,audit});
+  app.post('/v1/import-center/provider-sync-proposals/:proposalId/convert-reviewed',{bodyLimit:64*1024,schema:{
+    operationId:'convertReviewedProviderProposal',params:object({proposalId:uuid},['proposalId']),headers:reviewedSchemas.headers,
+    body:reviewedSchemas.command,response:{201:reviewedSchemas.receipt}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read')
+      ||!requirePermission(request,reply,'clients.write')||!requirePermission(request,reply,'claims.write'))return;
+    if(parseIfMatchVersion(request.headers['if-match'])!==request.body.checkpointVersion)throw fail(400,'If-Match must match the reviewed checkpoint version.');
+    const receipt=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read','clients.write','claims.write']))throw fail(403,'Import conversion access changed.');
+      return reviewedConversion(db,request,'convert');
+    });
+    return reply.header('cache-control','private, no-store').code(201).send(receipt);
+  });
+  app.get('/v1/import-center/provider-sync-proposals/:proposalId/reconciliation',{schema:{operationId:'getProviderProposalReconciliation',
+    params:object({proposalId:uuid},['proposalId']),querystring:object({batchId:uuid},['batchId']),
+    response:{200:providerReconciliationSchema(object,uuid)}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    const result=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read']))throw fail(403,'Import reconciliation access changed.');
+      return readProviderReconciliation(db,{agencyId:request.actor.agencyId,proposalId:request.params.proposalId,batchId:request.query.batchId,
+        mortgageVisible:await canReadMortgageInScope(db,request.actor),fail});
+    });
+    return reply.header('cache-control','private, no-store').send(result);
+  });
+  const exceptionSchemas=providerExceptionSchemas(object,uuid);
+  function reviewException(request,reply,write=false) {
+    const caps=['agency.access.manage','clients.read','claims.read'];
+    if(write)caps.push('clients.write','claims.write');
+    return tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,caps))throw fail(403,'Provider review access changed.');
+      return providerReviewException(db,{request,command:write?request.body:null,mortgageVisible:await canReadMortgageInScope(db,request.actor),
+        runPreview:runProviderImportPreview,fail,onCreated:id=>audit(db,request,'import_batch.review_exception_recorded','provider_import_review_exception',id,{})});
+    }).then(receipt=>reply.header('cache-control','private, no-store').send(receipt));
+  }
+  app.get('/v1/import-center/provider-sync-proposals/:proposalId/exceptions',{schema:{
+    operationId:'listProviderReviewExceptions',params:object({proposalId:uuid},['proposalId']),querystring:object({}),response:{200:exceptionSchemas.page}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    return reviewException(request,reply);
+  });
+  app.get('/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception',{schema:{
+    operationId:'getProviderReviewException',params:exceptionSchemas.rowParams,querystring:object({}),response:{200:exceptionSchemas.receipt}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    return reviewException(request,reply);
+  });
+  app.put('/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception',{schema:{
+    operationId:'recordProviderReviewException',params:exceptionSchemas.rowParams,querystring:object({}),body:exceptionSchemas.command,response:{200:exceptionSchemas.receipt}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read')
+      ||!requirePermission(request,reply,'clients.write')||!requirePermission(request,reply,'claims.write'))return;
+    return reviewException(request,reply,true);
+  });
+  const correctionResponse=providerCorrectionSchema(object,uuid);
+  async function exceptionCorrection(request,reply,write=false) {
+    const caps=['agency.access.manage','clients.read','claims.read'];
+    if(write)caps.push('clients.write','claims.write');
+    const receipt=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,caps))throw fail(403,'Provider correction access changed.');
+      const origin={proposalId:request.params.proposalId.toLowerCase(),rowNumber:request.params.rowNumber};
+      const decision=write?{targetProposalId:request.body.targetProposalId.toLowerCase(),targetBatchId:request.body.targetBatchId.toLowerCase(),
+        targetBatchVersion:request.body.targetBatchVersion}:null;
+      return providerExceptionCorrection(db,{actor:request.actor,origin,decision,mortgageVisible:await canReadMortgageInScope(db,request.actor),fail,
+        onCreated:id=>audit(db,request,'import_batch.review_exception_corrected','provider_import_exception_correction',id,{})});
+    });
+    return reply.header('cache-control','private, no-store').send(receipt);
+  }
+  app.get('/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction/target-status',{schema:{
+    operationId:'getProviderCorrectionTargetStatus',params:exceptionSchemas.rowParams,querystring:object({}),response:{200:providerCorrectionTargetStatusSchema(object,uuid)}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    if(request.headers['transfer-encoding']||Number(request.headers['content-length'])>0)throw fail(400,'This read accepts no request body.');
+    const result=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read']))throw fail(403,'Provider correction access changed.');
+      const origin={proposalId:request.params.proposalId.toLowerCase(),rowNumber:request.params.rowNumber};
+      return readProviderCorrectionTargetStatus(db,{actor:request.actor,origin,mortgageVisible:await canReadMortgageInScope(db,request.actor),fail});
+    });
+    return reply.header('cache-control','private, no-store').send(result);
+  });
+  app.get('/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction',{schema:{
+    operationId:'getProviderExceptionCorrection',params:exceptionSchemas.rowParams,querystring:object({}),response:{200:correctionResponse}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    return exceptionCorrection(request,reply);
+  });
+  app.put('/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction',{schema:{
+    operationId:'correctProviderReviewException',params:exceptionSchemas.rowParams,querystring:object({}),response:{200:correctionResponse},
+    body:object({targetProposalId:uuid,targetBatchId:uuid,targetBatchVersion:{type:'integer',minimum:1}},['targetProposalId','targetBatchId','targetBatchVersion'])}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read')
+      ||!requirePermission(request,reply,'clients.write')||!requirePermission(request,reply,'claims.write'))return;
+    return exceptionCorrection(request,reply,true);
+  });
+  const resolutionParams=object({proposalId:uuid,rowNumber:{type:'integer',minimum:1,maximum:100}},['proposalId','rowNumber']);
+  const resolutionQuery=object({batchId:uuid},['batchId']);
+  const resolutionResponse=providerRowResolutionSchema(object,uuid);
+  async function rowResolution(request,reply,write=false) {
+    const caps=['agency.access.manage','clients.read','claims.read'];
+    if(write)caps.push('clients.write','claims.write');
+    const result=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,caps))throw fail(403,'Import reconciliation access changed.');
+      const origin={proposalId:request.params.proposalId.toLowerCase(),batchId:request.query.batchId.toLowerCase(),rowNumber:request.params.rowNumber};
+      const decision=write?{targetProposalId:request.body.targetProposalId.toLowerCase(),targetBatchId:request.body.targetBatchId.toLowerCase(),
+        targetBatchVersion:request.body.targetBatchVersion}:null;
+      return providerRowResolution(db,{actor:request.actor,origin,decision,mortgageVisible:await canReadMortgageInScope(db,request.actor),fail,
+        onCreated:id=>audit(db,request,'import_batch.row_resolved','provider_import_row_resolution',id,{})});
+    });
+    return reply.header('cache-control','private, no-store').send(result);
+  }
+  app.get('/v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution',{schema:{
+    operationId:'getProviderRowResolution',params:resolutionParams,querystring:resolutionQuery,response:{200:resolutionResponse}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    return rowResolution(request,reply);
+  });
+  app.put('/v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution',{schema:{
+    operationId:'resolveProviderRow',params:resolutionParams,querystring:resolutionQuery,response:{200:resolutionResponse},
+    body:object({targetProposalId:uuid,targetBatchId:uuid,targetBatchVersion:{type:'integer',minimum:1}},['targetProposalId','targetBatchId','targetBatchVersion'])}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read')
+      ||!requirePermission(request,reply,'clients.write')||!requirePermission(request,reply,'claims.write'))return;
+    return rowResolution(request,reply,true);
+  });
+  app.get('/v1/import-center/provider-sync-proposals/:proposalId/conversion-intent',{schema:{operationId:'getProviderConversionIntent',
+    params:object({proposalId:uuid},['proposalId']),headers:reviewedSchemas.headers,querystring:object({}),response:{200:reviewedSchemas.receipt}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
+    const receipt=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read']))throw fail(403,'Import receipt access changed.');
+      return reviewedConversion(db,request,'read');
+    });
+    return reply.header('cache-control','private, no-store').send(receipt);
+  });
+  app.post('/v1/import-center/provider-sync-proposals/:proposalId/conversion-intent/cancel',{schema:{operationId:'cancelProviderConversionIntent',
+    params:object({proposalId:uuid},['proposalId']),headers:reviewedSchemas.headers,body:object({}),response:{200:reviewedSchemas.receipt}}},async(request,reply)=>{
+    if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read')
+      ||!requirePermission(request,reply,'clients.write')||!requirePermission(request,reply,'claims.write'))return;
+    const receipt=await tx(request,async db=>{
+      if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read','clients.write','claims.write']))throw fail(403,'Import conversion access changed.');
+      return reviewedConversion(db,request,'cancel');
+    });
+    return reply.header('cache-control','private, no-store').send(receipt);
   });
   app.post('/v1/import-center/provider-sync-proposals/:proposalId/convert',{bodyLimit:1024*1024,schema:{params:object({proposalId:uuid},['proposalId']),body:object({checkpointVersion:{type:'integer',minimum:1},sourceRecordIds:{type:'array',minItems:1,maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'}},customerMatches:{type:'object',additionalProperties:{anyOf:[uuid,{type:'null'}]}},createNewClientIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'}}},['checkpointVersion','sourceRecordIds','createNewClientIds']),response:{201:importBatchResponseSchema}}},async(request,reply)=>{
     if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.write')||!requirePermission(request,reply,'claims.write'))return;
@@ -5319,7 +5639,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     const requestHash=createHash('sha256').update(canonical(request.body)).digest();
     const outcome=await idempotentTx(request,'provider-import-review.convert',201,async db=>{
       await requireImportCapabilities(db,request,'provider-import-review.convert');
-      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${request.actor.agencyId}:provider-import-review:${request.params.proposalId}`]);
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${request.actor.agencyId}:provider-import-review:${request.params.proposalId.toLowerCase()}`]);
       const conversion=result((await db.query('SELECT batch_id AS "batchId",request_hash AS "requestHash" FROM provider_import_review_conversions WHERE agency_id=$1 AND proposal_id=$2',[request.actor.agencyId,request.params.proposalId])).rows);
       if(conversion){if(!Buffer.isBuffer(conversion.requestHash)||!conversion.requestHash.equals(requestHash))throw fail(409,'This provider proposal was converted with different review selections.');const existing=result((await db.query('SELECT '+importBatchSelect+' FROM import_batches WHERE agency_id=$1 AND id=$2',[request.actor.agencyId,conversion.batchId])).rows);if(!existing)throw fail(409,'The linked Import Center draft is unavailable.');return importBatchProjection(existing)}
       const proposal=result((await db.query(`SELECT p.id,p.source,p.checkpoint_version AS "checkpointVersion",p.snapshot_generation AS "snapshotGeneration",s.snapshot_generation AS "currentSnapshotGeneration",p.items
@@ -5333,19 +5653,13 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       const preview=await runProviderImportPreview(db,request,proposal.source,rows);const items=rows.map(row=>preview.rows.find(candidate=>candidate.sourceRecordId===row.sourceRecordId));
       if(items.some(item=>!item||item.status!=='new_candidate'))throw fail(409,'Only eligible provider candidates can become an Import Center draft.');
       const sourceRecordIds=items.map(item=>item.sourceRecordId);
-      const duplicate=(await db.query(`SELECT 1 FROM import_source_records isr JOIN import_batches prior ON prior.agency_id=isr.agency_id AND prior.id=isr.batch_id
-        JOIN jsonb_array_elements($4::jsonb) incoming ON incoming->>'sourceRecordId'=isr.source_record_id
-        WHERE isr.agency_id=$1 AND isr.source=$2 AND (prior.status<>'reversed' OR NULLIF(incoming->>'sourceVersion','') IS NULL OR isr.source_version=incoming->>'sourceVersion')
-        UNION ALL SELECT 1 FROM import_batches b CROSS JOIN LATERAL jsonb_array_elements(b.items) i
-        WHERE b.agency_id=$1 AND b.source=$2 AND b.status IN ('draft','pending') AND i->>'sourceRecordId'=ANY($3::text[]) LIMIT 1`,[request.actor.agencyId,proposal.source,sourceRecordIds,JSON.stringify(items.map(item=>({sourceRecordId:item.sourceRecordId,sourceVersion:item.sourceVersion})))] )).rowCount;
-      if(duplicate)throw fail(409,'A provider source record is active, unchanged, or already staged. A different source revision requires all prior imports to be reversed first.');
+      await ensureProviderRowsUnstaged(db,request,proposal,items);
       const matchEntries=Object.entries(request.body.customerMatches??{});const createNewClientIds=request.body.createNewClientIds;const createNewSet=new Set(createNewClientIds);if(matchEntries.some(([recordId,clientId])=>!sourceRecordIds.includes(recordId)||!clientId)||createNewSet.size!==createNewClientIds.length||createNewClientIds.some(recordId=>!sourceRecordIds.includes(recordId))||matchEntries.some(([recordId])=>createNewSet.has(recordId))||matchEntries.length+createNewSet.size!==sourceRecordIds.length)throw fail(422,'Choose exactly one explicit client action for every selected provider candidate.');
       const clientMatches=new Map();for(const [recordId,clientId] of matchEntries){const client=result((await db.query("SELECT id,version FROM clients WHERE agency_id=$1 AND id=$2 AND status='active'",[request.actor.agencyId,clientId])).rows);if(!client)throw fail(404,'Selected demo client is unavailable in this agency.');clientMatches.set(recordId,{id:client.id,version:client.version});}
-      const fieldVersions=(await db.query("SELECT id,version FROM agency_custom_fields WHERE agency_id=$1 AND status='active' ORDER BY id",[request.actor.agencyId])).rows;
-      const staged=items.map(item=>{const candidate=importBatchItemFromPreview(item);const clientMatch=clientMatches.get(candidate.sourceRecordId)??null;return {sourceRecordId:candidate.sourceRecordId,sourceVersion:candidate.sourceVersion,client:candidate.client,clientMatch,clientDecision:clientMatch?'match_existing':'create_new',property:candidate.property,claim:candidate.claim,policyholders:candidate.policyholders??[candidate.client.displayName],mortgage:candidate.mortgage,fieldVersions}});
-      const batchId=randomUUID();const created=result((await db.query("INSERT INTO import_batches(id,agency_id,source,source_mode,status,items,item_count,created_by) VALUES($1,$2,$3,'provider_sync_review','draft',$4::jsonb,$5,$6) RETURNING "+importBatchSelect,[batchId,request.actor.agencyId,proposal.source,JSON.stringify(staged),staged.length,request.actor.id])).rows);
+      const created=await createProviderDraft(db,request,proposal,items,clientMatches);
+      const batchId=created.id;
       await db.query('INSERT INTO provider_import_review_conversions(agency_id,proposal_id,batch_id,created_by,request_hash) VALUES($1,$2,$3,$4,$5)',[request.actor.agencyId,proposal.id,batchId,request.actor.id,requestHash]);
-      await audit(db,request,'import_batch.created','import_batch',batchId,{source:proposal.source,itemCount:staged.length,sourceRecordCount:staged.length});return importBatchProjection(created);
+      await audit(db,request,'import_batch.created','import_batch',batchId,{source:proposal.source,itemCount:items.length,sourceRecordCount:items.length});return importBatchProjection(created);
     });
     reply.header('etag',`"${outcome.body.version}"`);return reply.code(outcome.status).send(outcome.body);
   });
@@ -5462,7 +5776,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
   const resolveImportCreation=createImportBatchCreationResolver({tx,audit,fail,authorize:async(db,request,cancel)=>{const required=cancel?importBatchCapabilities('import-batch.create'):['agency.access.manage','clients.read','claims.read'];if(!await lockCurrentAgencyCapabilities(db,request.actor,required))throw fail(403,'Import creation access changed; refresh and retry.');}});
   app.get('/v1/import-center/batch-creation-intent',{schema:{operationId:'readImportBatchCreationIntent',headers:importCreationSchemas.headers,querystring:importCreationSchemas.input,response:{200:importCreationSchemas.response}}},async(request,reply)=>{if(!['agency.access.manage','clients.read','claims.read'].every(cap=>requirePermission(request,reply,cap)))return;return resolveImportCreation(request,request.query);});
   app.post('/v1/import-center/batch-creation-intent/cancel',{schema:{operationId:'fenceImportBatchCreationIntent',headers:importCreationSchemas.headers,body:importCreationSchemas.input,response:{200:importCreationSchemas.response}}},async(request,reply)=>{if(!importBatchCapabilities('import-batch.create').every(cap=>requirePermission(request,reply,cap)))return;return resolveImportCreation(request,request.body,true);});
-  app.post('/v1/import-center/preview',{bodyLimit:256*1024,schema:{body:object({source:{type:'string',enum:['ClaimWizard','Airtable','Google Sheets']},mapping:{type:'object',additionalProperties:{type:'string'}},customFieldMapping:{type:'object'},rows:{type:'array',minItems:1,maxItems:100,items:{type:'object',maxProperties:50,additionalProperties:{type:'string',maxLength:2000}}}},['source','mapping']),response:{200:importPreviewResponseSchema}}},async(request,reply)=>{
+  app.post('/v1/import-center/preview',{bodyLimit:256*1024,schema:{body:object({source:{type:'string',enum:['ClaimWizard','Airtable','Google Sheets']},mapping:{type:'object',additionalProperties:{type:'string'}},customFieldMapping:{type:'object'},mappedFieldVersions:importMappedVersionsSchema,rows:{type:'array',minItems:1,maxItems:100,items:{type:'object',maxProperties:50,additionalProperties:{type:'string',maxLength:2000}}}},['source','mapping']),response:{200:importPreviewResponseSchema}}},async(request,reply)=>{
     if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.read')||!requirePermission(request,reply,'claims.read'))return;
     return tx(request,async db=>{if(!await lockCurrentAgencyCapabilities(db,request.actor,['agency.access.manage','clients.read','claims.read']))throw fail(403,'Import preview access changed; refresh and retry.');return {...await runImportPreview(db,request,request.body),source:request.body.source,synthetic:request.body.rows===undefined,externalServices:false};});
   });
@@ -5536,10 +5850,13 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     });
     reply.header('etag',`"${outcome.body.version}"`);return outcome.body;
   });
-  app.post('/v1/import-center/batches',{bodyLimit:1024*1024,schema:{body:object({source:{type:'string',enum:['ClaimWizard','Airtable','Google Sheets']},mapping:{type:'object',additionalProperties:{type:'string'}},customFieldMapping:{type:'object'},customerMatches:{type:'object',additionalProperties:uuid},createNewClientIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'}},rows:{type:'array',minItems:1,maxItems:100,items:{type:'object',maxProperties:50,additionalProperties:{type:'string',maxLength:2000}}},sourceRecordIds:{type:'array',minItems:1,maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'}}},['source','mapping','sourceRecordIds']),response:{201:importBatchResponseSchema}}},async(request,reply)=>{
+  app.post('/v1/import-center/batches',{bodyLimit:1024*1024,schema:{body:object({source:{type:'string',enum:['ClaimWizard','Airtable','Google Sheets']},mapping:{type:'object',additionalProperties:{type:'string'}},customFieldMapping:{type:'object'},mappedFieldVersions:importMappedVersionsSchema,customerMatches:{type:'object',additionalProperties:uuid},createNewClientIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'}},rows:{type:'array',minItems:1,maxItems:100,items:{type:'object',maxProperties:50,additionalProperties:{type:'string',maxLength:2000}}},sourceRecordIds:{type:'array',minItems:1,maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'}}},['source','mapping','sourceRecordIds']),response:{201:importBatchResponseSchema}}},async(request,reply)=>{
     if(!requirePermission(request,reply,'agency.access.manage')||!requirePermission(request,reply,'clients.write')||!requirePermission(request,reply,'claims.write'))return;
     const id=randomUUID();const outcome=await idempotentTx(request,'import-batch.create',201,async db=>{
       await requireImportCapabilities(db,request,'import-batch.create');
+      for(const sourceRecordId of [...request.body.sourceRecordIds].sort()) {
+        await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${request.actor.agencyId}:import-source:${request.body.source}:${sourceRecordId}`]);
+      }
       const preview=await runImportPreview(db,request,request.body);const incomingVersions=JSON.stringify(request.body.sourceRecordIds.map(sourceRecordId=>{const row=preview.rows.find(candidate=>candidate.sourceRecordId===sourceRecordId);return {sourceRecordId,sourceVersion:row?.sourceVersion??''}}));
       const duplicate=(await db.query("SELECT 1 FROM import_source_records isr JOIN import_batches prior ON prior.agency_id=isr.agency_id AND prior.id=isr.batch_id JOIN jsonb_to_recordset($4::jsonb) incoming(\"sourceRecordId\" text,\"sourceVersion\" text) ON incoming.\"sourceRecordId\"=isr.source_record_id WHERE isr.agency_id=$1 AND isr.source=$2 AND isr.source_record_id=ANY($3::text[]) AND (prior.status<>'reversed' OR isr.source_version=incoming.\"sourceVersion\") UNION ALL SELECT 1 FROM import_batches b CROSS JOIN LATERAL jsonb_array_elements(b.items) i WHERE b.agency_id=$1 AND b.source=$2 AND b.status IN ('draft','pending') AND i->>'sourceRecordId'=ANY($3::text[]) LIMIT 1",[request.actor.agencyId,request.body.source,request.body.sourceRecordIds,incomingVersions])).rowCount;
       if(duplicate)throw fail(409,'A source record is already imported.');
@@ -5599,7 +5916,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
         const currentFieldVersions=(await db.query("SELECT id,version FROM agency_custom_fields WHERE agency_id=$1 AND status='active' ORDER BY id",[request.actor.agencyId])).rows;
         if(item.items.some(staged=>JSON.stringify(staged.fieldVersions??[])!==JSON.stringify(currentFieldVersions)))throw fail(409,'Agency custom fields changed after preview; create a new proposal before applying.');
         if(observeImportCustomFieldSchemaLockOverride)await observeImportCustomFieldSchemaLockOverride({agencyId:request.actor.agencyId,batchId:item.id});
-        const workflow=result((await db.query("SELECT id,version,initial_stage FROM claim_workflows WHERE status='published' ORDER BY version DESC LIMIT 1")).rows);if(!workflow)throw fail(409,'No published workflow.');
+        const workflow=result((await db.query("SELECT id,version,initial_stage FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1",[request.actor.agencyId])).rows);if(!workflow)throw fail(409,'No published workflow.');
         for(const staged of item.items){
           if(!['match_existing','create_new'].includes(staged.clientDecision)||((staged.clientDecision==='match_existing')!==Boolean(staged.clientMatch)))throw fail(409,'Client identity decision is missing or inconsistent; create a new reviewed proposal.');
           if(result((await db.query("SELECT id FROM claims WHERE agency_id=$1 AND upper(regexp_replace(claim_number,'[^A-Za-z0-9]','','g'))=upper(regexp_replace($2,'[^A-Za-z0-9]','','g'))",[request.actor.agencyId,staged.claim.claimNumber])).rows))throw fail(409,'Claim number now exists; refresh and retry.');
@@ -7205,7 +7522,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       if(request.body.assigneeMembershipId){
         assignee=await getEligibleClaimAssignee(db,request.actor.agencyId,request.body.assigneeMembershipId,request.body.region);
       }
-      const workflow=result((await db.query("SELECT id,version,initial_stage FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC LIMIT 1",[request.actor.agencyId])).rows);
+      const workflow=result((await db.query("SELECT id,version,initial_stage FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1",[request.actor.agencyId])).rows);
       if(!workflow) throw fail(409,'No published claim workflow.');
       const row=result((await db.query(`INSERT INTO claims(id,agency_id,client_id,property_id,policy_id,loss_type,loss_date,region,custom_values,stage,status,workflow_id,workflow_version,assignee_membership_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,'open',$11,$12,$13,$14) RETURNING id,client_id AS "clientId",property_id AS "propertyId",policy_id AS "policyId",loss_type AS "lossType",to_char(loss_date,'YYYY-MM-DD') AS "lossDate",region,stage,status,assignee_membership_id AS "assigneeMembershipId",version,created_at AS "createdAt"`,[id,request.actor.agencyId,request.body.clientId,request.body.propertyId,request.body.policyId??null,request.body.lossType,request.body.lossDate,request.body.region,JSON.stringify(custom.values),workflow.initial_stage,workflow.id,workflow.version,assignee?.id??null,request.actor.id])).rows);
       for(const policyholderId of request.body.policyholderIds) await db.query('INSERT INTO claim_policyholders(agency_id,claim_id,policyholder_id) VALUES($1,$2,$3)',[request.actor.agencyId,id,policyholderId]);
@@ -7405,9 +7722,9 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
         if(valid.length!==fields.policyholderIds.length||valid.some(holder=>holder.status!=='active'&&!currentPolicyholders.includes(holder.id)))throw fail(404,'Active policyholder not found for claim client.');
         const removed=currentPolicyholders.filter(id=>!fields.policyholderIds.includes(id));
         if(removed.length){
-          if(await lockRetentionHoldClass(db,request.actor.agencyId,'claim_relationship_record'))throw fail(409,'An active retention hold prevents removing claim relationships.');
+          if(await lockRetentionHoldClass(db,request.actor.agencyId,'claim_relationship_record'))throw Object.assign(fail(409,'An active retention hold prevents removing claim relationships.'),{claimHolderConflict:'LINK_PROTECTED'});
           const dependents=result((await db.query(`SELECT EXISTS(SELECT 1 FROM documents WHERE agency_id=$1 AND claim_id=$2 AND policyholder_id=ANY($3::uuid[])) OR EXISTS(SELECT 1 FROM portal_requests WHERE agency_id=$1 AND claim_id=$2 AND policyholder_id=ANY($3::uuid[])) AS exists`,[request.actor.agencyId,before.id,removed])).rows);
-          if(dependents?.exists)throw fail(409,'A policyholder cannot be unlinked while claim documents or portal requests are associated.');
+          if(dependents?.exists)throw Object.assign(fail(409,'A policyholder cannot be unlinked while claim documents or portal requests are associated.'),{claimHolderConflict:'LINK_PROTECTED'});
         }
       }
       if(fields.region&&fields.region!==before.region&&before.assigneeMembershipId){
@@ -7425,6 +7742,8 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       await audit(db,request,'claim.updated','claim',updated.id,{changedFields:Object.keys(fields)}); return updated;
     });}catch(error){
       // Closed, non-identifying diagnostics only after the current authorized write locked its Claim.
+      if(error.safe&&error.statusCode===409&&error.claimHolderConflict==='LINK_PROTECTED')
+        return reply.header('x-ocs-claim-holder-conflict','LINK_PROTECTED').type('application/problem+json').code(409).send(problem(request,409,'Conflict',error.message));
       if(error.safe&&error.statusCode===409&&['CLAIM_REGION_ASSIGNEE_INACTIVE','CLAIM_REGION_ASSIGNEE_LICENSE_REQUIRED'].includes(error.claimRegionConflict))return reply.header('x-ocs-claim-region-conflict',error.claimRegionConflict).type('application/problem+json').code(409).send(problem(request,409,'Conflict',error.message));
       throw error;
     }reply.header('etag',`"${outcome.body.version}"`);return reply.code(outcome.status).send(outcome.body);
@@ -8761,7 +9080,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       const duplicateSource=result((await db.query(`SELECT id,claim_id AS "claimId" FROM approval_requests WHERE agency_id=$1 AND id<>$2 AND action_type='client_claim_intake' AND preview->>'sourceMessageId'=$3 AND status='approved' AND claim_id IS NOT NULL FOR SHARE`,[request.actor.agencyId,item.id,sourceMessageId])).rows);
       if(duplicateSource)throw fail(409,'This intake source was already applied.');
       if(p.candidateEmail&&result((await db.query(`SELECT id FROM clients WHERE agency_id=$1 AND lower(email)=lower($2) AND status<>'deleted' FOR SHARE`,[request.actor.agencyId,p.candidateEmail])).rows))throw fail(409,'A client with this email already exists; review and match the intake to that client.');
-      const workflow=result((await db.query("SELECT id,version,initial_stage FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC LIMIT 1 FOR SHARE",[request.actor.agencyId])).rows);
+      const workflow=result((await db.query("SELECT id,version,initial_stage FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1 FOR SHARE",[request.actor.agencyId])).rows);
       if(!workflow)throw fail(409,'Publish a claim workflow before applying intake.');
       const clientValues=await mergeCustomFieldValues(db,request,'client',p.candidateClientCustomValues??{},{},{requireAllRequired:true});
       const claimValues=await mergeCustomFieldValues(db,request,'claim',p.candidateClaimCustomValues??{},{},{requireAllRequired:true});
@@ -9872,7 +10191,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
       const {cursor,filterKey}=decodeBoundCursor(request,request.query.policyholderCursor,['displayName','id'],[request.params.clientId,request.params.documentId,request.params.draftId]);if(cursor&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor.id))throw fail(400,'The policyholder cursor is invalid.');
       const policyholderRows=(await db.query(`SELECT id,display_name AS "displayName" FROM policyholders WHERE agency_id=$1 AND client_id=$2 AND status='active' AND ($3::text IS NULL OR (display_name,id)>($3::text,$4::uuid)) ORDER BY display_name,id LIMIT $5`,[request.actor.agencyId,source.clientId,cursor?.displayName??null,cursor?.id??null,(request.query.policyholderLimit??50)+1])).rows;
       const hasMorePolicyholders=policyholderRows.length>(request.query.policyholderLimit??50);if(hasMorePolicyholders)policyholderRows.pop();const lastPolicyholder=policyholderRows.at(-1);const policyholdersNextCursor=hasMorePolicyholders&&lastPolicyholder?encodeBoundCursor({displayName:lastPolicyholder.displayName,id:lastPolicyholder.id},filterKey):null;const policyholders=policyholderRows;
-      const workflow=result((await db.query(`SELECT id,version,initial_stage AS "initialStage" FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id LIMIT 1`,[request.actor.agencyId])).rows);
+      const workflow=result((await db.query(`SELECT id,version,initial_stage AS "initialStage" FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1`,[request.actor.agencyId])).rows);
       return {client:{id:source.clientId,version:source.clientVersion},properties,policies,mortgages,claims,policyholders,policyholdersNextCursor,workflow};
     });
   });
@@ -9964,7 +10283,7 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
         if(!policy){policy=result((await db.query(`SELECT id,property_id AS "propertyId",status,version FROM policies WHERE agency_id=$1 AND client_id=$2 AND property_id=$3 AND id=$4 FOR UPDATE`,[request.actor.agencyId,row.client_id,property.id,targets.policyId])).rows);if(!policy||policy.status!=='active'||(row.documentPolicyId&&row.documentPolicyId!==policy.id))throw fail(404,'The selected policy is not linked to this client, property and policy source.');if(policy.version!==targets.policyVersion)throw fail(412,'Policy changed; refresh targets and retry.');}
         if(!policy||policy.status&&policy.status!=='active'||policy.propertyId&&policy.propertyId!==property.id)throw fail(409,'A claim must be linked to an active policy on the selected property.');
       if(!createPolicy&&!row.documentClaimId&&!row.documentPolicyId){const linked=result((await db.query(`UPDATE documents SET policy_id=$3,updated_at=now() WHERE agency_id=$1 AND id=$2 AND policy_id IS NULL AND property_id=$4 RETURNING id`,[request.actor.agencyId,row.document_id,policy.id,property.id])).rows);if(!linked)throw fail(409,'The policy source became linked to another policy; reload and retry.');await audit(db,request,'document.policy_linked','document',row.document_id,{policyId:policy.id,source:'approved_policy_extraction',draftId:row.id});}
-        const latestWorkflow=result((await db.query(`SELECT id,version FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id LIMIT 1`,[request.actor.agencyId])).rows);
+        const latestWorkflow=result((await db.query(`SELECT id,version FROM claim_workflows WHERE agency_id=$1 AND status='published' ORDER BY version DESC,id DESC LIMIT 1`,[request.actor.agencyId])).rows);
         if(!latestWorkflow||latestWorkflow.id!==targets.workflowId||latestWorkflow.version!==targets.workflowVersion)throw fail(412,'The published claim workflow changed; reload targets and retry.');
         const workflow=result((await db.query(`SELECT id,version,initial_stage AS "initialStage" FROM claim_workflows WHERE agency_id=$1 AND id=$2 AND version=$3 AND status='published' FOR SHARE`,[request.actor.agencyId,targets.workflowId,targets.workflowVersion])).rows);
         if(!workflow)throw fail(412,'The selected claim workflow is no longer published.');
@@ -10041,6 +10360,11 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
   });
   app.post('/v1/claims/:claimId/documents/:documentId/content',{bodyLimit:10*1024*1024,schema:{params:object({claimId:uuid,documentId:uuid},['claimId','documentId']),response:{201:claimDocumentMetadataMutationResponseSchema}}},async(request,reply)=>{
     if(!requirePermission(request,reply,'documents.write')||!requirePermission(request,reply,'documents.read'))return;
+    const matchHeader = request.headers['if-match'];
+    const reviewed = matchHeader === undefined ? null : parseIfMatchPair(matchHeader);
+    if (matchHeader !== undefined && (!reviewed || reviewed.contentVersion < 1 || reviewed.visibilityRevision < 1)) {
+      throw fail(400,'If-Match must contain the reviewed content and visibility versions.');
+    }
     const content=request.body;
     if(!Buffer.isBuffer(content)||content.length===0)throw fail(400,'A non-empty binary document is required.');
     const mediaType=String(request.headers['x-ocs-file-media-type']??'').trim().toLowerCase();
@@ -10062,12 +10386,16 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
         await lockStorageReferenceClass(db,{agencyId:request.actor.agencyId,dataClass:'document_blob'});
         if(!await lockCurrentAgencyCapabilities(db,request.actor,['documents.write','documents.read']))throw fail(403,'Document access changed; refresh and retry.');
         if(!await lockClaimReadScopeForDocumentDownload(db,request.actor,request.params.claimId))throw fail(404,'Document not found.');
-        const current=result((await db.query(`SELECT d.id,d.claim_id AS "claimId",d.document_type AS "documentType",d.classification,d.media_type AS "mediaType",d.status,d.scan_status AS "scanStatus",c.assignee_membership_id AS "assigneeMembershipId",c.created_by AS "claimCreatedBy" FROM documents d JOIN claims c ON c.agency_id=d.agency_id AND c.id=d.claim_id WHERE d.agency_id=$1 AND d.claim_id=$2 AND d.id=$3 FOR UPDATE OF d`,[request.actor.agencyId,request.params.claimId,request.params.documentId])).rows);
+        const current=result((await db.query(`SELECT d.id,d.claim_id AS "claimId",d.document_type AS "documentType",d.classification,d.media_type AS "mediaType",d.content_version AS version,d.visibility_revision AS "visibilityRevision",d.byte_size AS "byteSize",d.visibility,d.status,d.scan_status AS "scanStatus",c.assignee_membership_id AS "assigneeMembershipId",c.created_by AS "claimCreatedBy" FROM documents d JOIN claims c ON c.agency_id=d.agency_id AND c.id=d.claim_id WHERE d.agency_id=$1 AND d.claim_id=$2 AND d.id=$3 FOR UPDATE OF d`,[request.actor.agencyId,request.params.claimId,request.params.documentId])).rows);
         if(!current||!await canReadClaimInScope(db,request.actor,current.claimId)||!await canWriteMortgageDocument(db,request.actor,current.documentType)||!await canReadDocumentClassification(db,request.actor,current.classification))throw fail(404,'Document not found.');
         if(current.documentType==='generated_template')throw fail(409,'Generated template documents cannot receive an uploaded replacement.');
         if(current.documentType==='policy_source')throw fail(409,'Policy source content must use the client-scoped policy document intake route.');
         if(current.status!=='metadata_only'||current.scanStatus!=='not_uploaded')throw fail(409,'Only a document metadata record without content can receive an upload.');
         if(current.mediaType.toLowerCase()!==mediaType)throw fail(415,'Uploaded file type must match the registered document metadata.');
+        if (reviewed && (current.version !== reviewed.contentVersion || current.visibilityRevision !== reviewed.visibilityRevision
+          || current.visibility !== 'internal' || (current.byteSize !== null && Number(current.byteSize) !== content.length))) {
+          throw fail(412,'The reviewed document metadata no longer matches the upload.');
+        }
         await lockStorageReference(db,{agencyId:request.actor.agencyId,storageKey:relativeKey});storedPath=relativeKey;await privateStorageAdapter.write({storageKey:relativeKey,bytes:content});
         const updated=result((await db.query(`UPDATE documents SET byte_size=$4,media_type=$5,storage_key=$6,content_sha256=$7,status='quarantined',scan_status='pending',content_version=content_version+1,updated_at=now() WHERE agency_id=$1 AND claim_id=$2 AND id=$3 AND status='metadata_only' AND scan_status='not_uploaded' RETURNING id,claim_id AS "claimId",document_type AS "documentType",file_name AS "fileName",media_type AS "mediaType",byte_size::integer AS "byteSize",classification,scan_status AS "scanStatus",status,visibility,content_version AS version,visibility_revision AS "visibilityRevision",created_at AS "createdAt",updated_at AS "updatedAt"`,[request.actor.agencyId,request.params.claimId,request.params.documentId,content.length,mediaType,relativeKey,hash])).rows);
         await audit(db,request,'document.content_quarantined','document',updated.id,{status:updated.status,scanStatus:updated.scanStatus,byteSize:content.length,version:updated.version});
@@ -10081,8 +10409,8 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
   });
   const documentVersionIntentParams=object({claimId:uuid,documentId:uuid},['claimId','documentId']);
   const documentVersionIntentSchema=object({claimId:uuid,documentId:uuid,state:{type:'string',enum:['unknown','created','cancelled']},artifactId:{anyOf:[uuid,{type:'null'}]}},['claimId','documentId','state','artifactId']);
-  async function authorizeDocumentVersionIntent(db,request,{write=false}={}){
-    if(!await lockCurrentAgencyCapabilities(db,request.actor,['documents.read',...(write?['documents.write']:[])]))throw fail(403,'Version intent access changed; refresh and retry.');
+  async function authorizeDocumentVersionIntent(db,request,{write=false,requireClaimRead=false}={}){
+    if(!await lockCurrentAgencyCapabilities(db,request.actor,[...(requireClaimRead?['claims.read']:[]),'documents.read',...(write?['documents.write']:[])]))throw fail(403,'Version intent access changed; refresh and retry.');
     const claimId=request.params.claimId.toLowerCase(),documentId=request.params.documentId.toLowerCase();
     if(!await lockClaimReadScopeForDocumentDownload(db,request.actor,claimId))throw fail(404,'Document not found.');
     if(request.actor.role!=='agency_admin')await db.query('SELECT version FROM agency_access_policies WHERE agency_id=$1 AND role=$2 FOR SHARE',[request.actor.agencyId,request.actor.role]);
@@ -10090,6 +10418,51 @@ async function buildAppForRuntime({ runtime, pool, tenantAgencyId = null, tenant
     if(!document||!await canReadClaimDocumentsInScope(db,request.actor,claimId)||!await canReadMortgageDocument(db,request.actor,document.documentType)||!await canReadDocumentClassification(db,request.actor,document.classification))throw fail(404,'Document not found.');
     return document;
   }
+  async function verifyFirstUploadIntent(db,request,intent) {
+    const {claimId,documentId}=request.params;
+    if(intent.claimId!==claimId.toLowerCase() || intent.documentId!==documentId.toLowerCase()) throw fail(404,'Upload intent not found.');
+    if(intent.state==='created') {
+      const artifact=result((await db.query(`SELECT document_type AS "documentType",classification FROM document_version_metadata
+        WHERE agency_id=$1 AND document_id=$2 AND id=$3`,[request.actor.agencyId,intent.documentId,intent.artifactId])).rows);
+      if(!artifact || !await canReadMortgageDocument(db,request.actor,artifact.documentType)
+        || !await canReadDocumentClassification(db,request.actor,artifact.classification)) throw fail(404,'Upload intent not found.');
+    }
+  }
+  async function firstUploadIntent(request,reply,cancel) {
+    reply.header('cache-control','private, no-store');
+    const {actor}=request;
+    const claimId=request.params.claimId.toLowerCase(),documentId=request.params.documentId.toLowerCase();
+    const key=request.headers['idempotency-key'],keyHash=createHash('sha256').update(key).digest('hex');
+    return tx(request,async db=>{
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${actor.agencyId}:${actor.id}:document.content.receive:${keyHash}`]);
+      const document=await authorizeDocumentVersionIntent(db,request,{write:cancel,requireClaimRead:true});
+      const intent=await readFirstUploadIntent(db,actor,keyHash);
+      if(intent) {
+        await verifyFirstUploadIntent(db,request,intent);
+        return {claimId,documentId,state:intent.state,artifactId:intent.artifactId};
+      }
+      const legacy=await db.query(`SELECT 1 FROM idempotency_records WHERE agency_id=$1 AND actor_id=$2
+        AND operation='document.content.receive' AND idempotency_key=ANY($3::text[]) LIMIT 1`,[actor.agencyId,actor.id,[keyHash,key]]);
+      if(legacy.rowCount) throw fail(409,'The original first upload receipt cannot be verified.');
+      if(['policy_source','generated_template'].includes(document.documentType)) throw fail(409,'This document uses a dedicated intake flow.');
+      if(!cancel) return {claimId,documentId,state:'unknown',artifactId:null};
+      const id=await retainFirstUploadOutcome(db,actor,{claimId,documentId,keyHash,state:'cancelled'},fail);
+      await audit(db,request,'document.content_upload_intent_cancelled','document_content_upload_intent',id,{});
+      return {claimId,documentId,state:'cancelled',artifactId:null};
+    });
+  }
+  app.get('/v1/claims/:claimId/documents/:documentId/content-upload-intent',{schema:{operationId:'readClaimDocumentContentUploadIntent',
+    params:documentVersionIntentParams,headers:documentMetadataIntentHeaders,querystring:object({}),response:{200:documentVersionIntentSchema}}},
+    async(request,reply)=>{
+      if(!requirePermission(request,reply,'claims.read')||!requirePermission(request,reply,'documents.read'))return;
+      return firstUploadIntent(request,reply,false);
+    });
+  app.post('/v1/claims/:claimId/documents/:documentId/content-upload-intent/cancel',{schema:{operationId:'cancelClaimDocumentContentUploadIntent',
+    params:documentVersionIntentParams,headers:documentMetadataIntentHeaders,body:object({}),response:{200:documentVersionIntentSchema}}},
+    async(request,reply)=>{
+      if(!requirePermission(request,reply,'claims.read')||!requirePermission(request,reply,'documents.read')||!requirePermission(request,reply,'documents.write'))return;
+      return firstUploadIntent(request,reply,true);
+    });
   async function resolveDocumentVersionCreationIntent(request,{cancel=false}={}){
     const claimId=request.params.claimId.toLowerCase(),documentId=request.params.documentId.toLowerCase(),key=request.headers['idempotency-key'],keyHash=createHash('sha256').update(key).digest('hex');
     return tx(request,async db=>{

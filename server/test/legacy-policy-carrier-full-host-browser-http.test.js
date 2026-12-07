@@ -17,9 +17,15 @@ const name='T2296 approved <b>full host Carrier</b>';
 async function fixture(t,{label='commit',browserActorKey='admin-a'}={}){
  const f=await manualDraftIntentFixture(t),actor=f.h.actors['admin-a'];f.h.setActor(actor);
  const directory=await mkdtemp(path.join(tmpdir(),'ocs-global-policy-carrier-'));
- let vite,gateway,context,page,stage='setup',drop=false;const events=[],pageErrors=[],externalBlocked=[],moduleRequests=[];
+ let vite,gateway,context,page,stage='setup',drop=false;const events=[],pageErrors=[],externalBlocked=[],moduleRequests=[],heldReads=new Map(),allReadGates=[];
+ function holdRead(pathname){
+  assert.equal(heldReads.has(pathname),false,'one response hold per path: '+pathname);
+  const received=Promise.withResolvers(),captured=Promise.withResolvers(),release=Promise.withResolvers(),gate={pathname,received,captured,release};
+  heldReads.set(pathname,gate);allReadGates.push(gate);return{received:received.promise,response:captured.promise,release:release.resolve};
+ }
  t.after(async()=>{
   if(page)try{await page.screenshot({path:path.join(evidence,label+'-full-host-end.png'),fullPage:true});await writeFile(path.join(evidence,label+'-full-host-end.json'),JSON.stringify({stage,events,pageErrors,externalBlocked,dom:await page.locator('body').innerText(),actualIndexBootstrap:true,actualFullDemoModuleRequested:moduleRequests.includes('/src/full-demo.js'),moduleRequests,syntheticSessionBoundary:true,productionEvidence:false},null,2))}catch{}
+  for(const gate of allReadGates)gate.release.resolve();
   if(context)await context.close();if(vite)await vite.close();if(gateway?.listening){gateway.closeAllConnections();await new Promise(r=>gateway.close(r));}await rm(directory,{recursive:true,force:true});
  });
  const upstream=await f.h.app.listen({host:'127.0.0.1',port:0}),sdk=createStaffClaimsWorkspace({agencyId:f.h.agency,fetchImpl:(p,o)=>fetch(new URL(p,upstream),o)});
@@ -41,11 +47,13 @@ async function fixture(t,{label='commit',browserActorKey='admin-a'}={}){
    res.end(JSON.stringify(url.pathname.endsWith('/session')?{authenticated:true,purpose:'staff'}:{items:[{agencyId:f.h.agency,membershipId:browserActor.membershipId,displayName:'T1987 Synthetic reader agency',role:browserActor.role}],nextCursor:null}));return;
   }
   if(url.pathname.startsWith('/v1/')||url.pathname==='/healthz'){
-   const chunks=[];for await(const c of req)chunks.push(c);const body=Buffer.concat(chunks),entry={method:req.method,path:url.pathname,query:url.search,key:req.headers['idempotency-key']??null,ifMatch:req.headers['if-match']??null};
+   const chunks=[];for await(const c of req)chunks.push(c);const body=Buffer.concat(chunks),entry={at:Date.now(),method:req.method,path:url.pathname,query:url.search,key:req.headers['idempotency-key']??null,ifMatch:req.headers['if-match']??null};
    if(req.method==='POST'&&url.pathname.endsWith('/apply'))entry.body=JSON.parse(body.toString());events.push(entry);
    const response=await fetch(new URL(req.url,upstream),{method:req.method,headers:{...req.headers,host:new URL(upstream).host},...(!['GET','HEAD'].includes(req.method)?{body}:{})});entry.status=response.status;const bytes=Buffer.from(await response.arrayBuffer());if(url.pathname==='/v1/agency/my-capabilities'&&response.status===200){const c=JSON.parse(bytes.toString());entry.capabilityProjection={role:c.role,documentsRead:c.capabilities.includes('documents.read'),clientsRead:c.capabilities.includes('clients.read'),claimsRead:c.capabilities.includes('claims.read'),documentsWrite:c.capabilities.includes('documents.write'),mortgageVisibility:c.accessPolicy?.mortgageVisibility??null};}if(req.method==='GET'&&url.pathname.endsWith('/policy-documents')&&response.status===200){const v=JSON.parse(bytes.toString());entry.policySourceListProjection={itemCount:v.items.length,hasNextCursor:v.nextCursor!==null};}
    if(drop&&req.method==='POST'&&url.pathname.endsWith('/apply')){drop=false;entry.deliveredStatus=503;res.writeHead(503,{'content-type':'application/problem+json'});res.end('{"title":"Synthetic acknowledgement unavailable after commit","status":503}');return;}
-   if(res.destroyed)return;res.writeHead(response.status,Object.fromEntries([...response.headers].filter(([k])=>!['connection','transfer-encoding','content-encoding','content-length'].includes(k))));res.end(bytes);return;
+   const gate=req.method==='GET'?heldReads.get(url.pathname):null;
+   if(gate){heldReads.delete(url.pathname);entry.responseHeld=true;gate.captured.resolve({status:response.status,body:bytes});gate.received.resolve(response.status);await gate.release.promise;}
+   if(res.destroyed)return;entry.responseDeliveredAt=Date.now();res.writeHead(response.status,Object.fromEntries([...response.headers].filter(([k])=>!['connection','transfer-encoding','content-encoding','content-length'].includes(k))));res.end(bytes);return;
   }
   if(/(^|\/)(Airtable|AUDITORIA_LOCAL_)[^/]*(\/|$)/i.test(url.pathname)||/\.(csv|md|zip|pdf)$/i.test(url.pathname)){res.writeHead(404);res.end('Reference files are outside this synthetic fixture.');return;}
   vite.middlewares(req,res,()=>{res.writeHead(404);res.end('Synthetic fixture route unavailable');});
@@ -54,9 +62,10 @@ async function fixture(t,{label='commit',browserActorKey='admin-a'}={}){
  context=await chromium.launchPersistentContext(path.join(directory,'chrome'),{executablePath:nativeChromeExecutable(),headless:true,viewport:{width:1360,height:1000},locale:'es-ES',args:['--no-first-run','--no-default-browser-check']});context.setDefaultTimeout(12000);page=context.pages()[0];page.on('pageerror',e=>pageErrors.push(e.message));
  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname==='127.0.0.1'||['data:','blob:'].includes(u.protocol))return route.continue();externalBlocked.push(u.origin);return route.abort();});
  const button=(label,scope=page)=>scope.getByRole('button',{name:label,exact:true});
- async function open({prepare=true,reload=false,sourceExpected=true}={}){
+ async function open({prepare=true,reload=false,sourceExpected=true,selectClaim=true,beforePortfolioClick}={}){
   stage='native-bootstrap';if(reload)await page.reload();else{await page.goto('http://127.0.0.1:'+gateway.address().port);await page.locator('[data-action="skip-onboarding"]').click();}await page.locator('.app-boot-overlay').waitFor({state:'detached'});await button('Abrir cartera de claims').waitFor();
-  assert.ok(moduleRequests.includes('/src/bootstrap.js'));assert.ok(moduleRequests.includes('/src/full-demo.js'));stage='native-portfolio';await button('Abrir cartera de claims').click();await page.locator('[data-staff-claim-open="'+claimId+'"]').click();
+  if(beforePortfolioClick)await beforePortfolioClick();
+  assert.ok(moduleRequests.includes('/src/bootstrap.js'));assert.ok(moduleRequests.includes('/src/full-demo.js'));stage='native-portfolio';await button('Abrir cartera de claims').click();if(!selectClaim)return;await page.locator('[data-staff-claim-open="'+claimId+'"]').click();
   stage='native-client-profile';await button('Cargar propiedades, pólizas y documentos').click();
   await page.getByRole('heading',{name:'Propiedades · 1',exact:true}).waitFor();stage='native-draft';if(sourceExpected)await page.getByText('T2038 Synthetic source.pdf',{exact:true}).waitFor();if(prepare){assert.ok(sourceExpected);await button('Borradores de extracción').click();await button('Aplicar campos aprobados').click();await page.locator('[data-staff-policy-apply-form]').waitFor();}
  }
@@ -77,7 +86,7 @@ async function fixture(t,{label='commit',browserActorKey='admin-a'}={}){
   await page.locator('.app-boot-overlay').waitFor({state:'detached'});await button('Cartera de clientes').click();stage='manual-native-directory';
   assert.ok(moduleRequests.includes('/src/bootstrap.js'));assert.ok(moduleRequests.includes('/src/full-demo.js'));
  }
- return{...f,sdk,property,catalog,draft,claimId,page,events,pageErrors,externalBlocked,browserActor,button,open,openDirectory,chooseCatalogCarrier,changeBrowserCapabilities,changeBrowserMortgageVisibility,setStage:v=>stage=v,dropNextApply:()=>drop=true};
+ return{...f,sdk,property,catalog,draft,claimId,page,events,pageErrors,externalBlocked,browserActor,button,open,openDirectory,chooseCatalogCarrier,changeBrowserCapabilities,changeBrowserMortgageVisibility,setStage:v=>stage=v,dropNextApply:()=>drop=true,holdRead};
 }
 test('Actual index bootstrap full-demo legacy Carrier confirmation cancels without writes then applies one reviewed version through API and PostgreSQL',async t=>{
  const f=await fixture(t);await f.open();const form=await f.chooseCatalogCarrier(f.catalog[1]);
@@ -114,8 +123,60 @@ test('Actual global Carrier dialog observes current document-read revocation and
  const deniedRead=f.events.slice(offset).find(e=>e.path==='/v1/agency/my-capabilities'&&e.status===200&&e.capabilityProjection?.documentsRead===false);assert.ok(deniedRead);assert.deepEqual(deniedRead.capabilityProjection,{role:'adjuster',documentsRead:false,clientsRead:true,claimsRead:true,documentsWrite:false,mortgageVisibility:'visible'});assert.ok(f.events.every(e=>e.method==='GET'));assert.ok(f.events.slice(offset).every(e=>!e.path.includes('/policy-documents/')&&e.path!=='/v1/carriers'&&!/^\/v1\/claims\/[^/]+\/documents(?:\/|$)/.test(e.path)));assert.equal(await f.button('Aplicar campos aprobados').count(),0);
  assert.equal(await f.count('policies'),before.policies);assert.equal(await f.count('claims'),before.claims);assert.equal(await f.count('policy_extraction_write_intents'),before.intents);assert.deepEqual((await admin.query('SELECT version,status FROM policy_extraction_drafts WHERE id=$1',[f.draft.id])).rows[0],before.draft);
  await f.page.screenshot({path:path.join(evidence,'authority-denied.png'),fullPage:true});await writeFile(path.join(evidence,'authority-denied.json'),JSON.stringify({actualChrome:true,actualGlobalCaller:true,syntheticSessionBoundary:true,documentSourceHidden:true,approvedCarrierHidden:true,formRemoved:true,zeroBusinessWrites:true,currentCapsRead200:true,capabilityProjection:deniedRead.capabilityProjection,deniedDom:await f.page.locator('body').textContent(),pageErrors:f.pageErrors,productionEvidence:false},null,2));
- await f.changeBrowserCapabilities(caps);f.setStage('native-authority-restored-read');await f.open({reload:true});assert.equal(await f.page.locator('select[name=policyCarrierSelection]').inputValue(),'');assert.ok(f.events.every(e=>e.method==='GET'));assert.equal(await f.count('policies'),before.policies);assert.equal(await f.count('claims'),before.claims);assert.equal(await f.count('policy_extraction_write_intents'),before.intents);assert.deepEqual(f.pageErrors,[]);assert.deepEqual(f.externalBlocked,[]);
- f.setStage('native-authority-verified');await writeFile(path.join(evidence,'authority-full-host-facts.json'),JSON.stringify({actualChrome:true,actualIndexBootstrapFullDemo:true,actualGlobalNativeDialog:true,syntheticSessionBoundary:true,realRoleCapabilitiesPatchAndCurrentRead:true,role:'adjuster',mortgageVisibilityUnchanged:true,documentReadRevokedBeforeDialogAccept:true,sourceDraftCarrierRedacted:true,entireDomChecked:true,currentReadDocumentsReadFalse:true,noPrivateReadAfterDenial:true,zeroCommandDispatch:true,policyClaimDraftAndIntentUnchanged:true,explicitRestoreAndReloadNoReplay:true,productionEvidence:false},null,2));
+ await f.changeBrowserCapabilities(caps);
+ const profileBeforeClaims=f.holdRead('/v1/agency'),earlyOffset=f.events.length;
+ const themeAfterProfile=f.page.waitForResponse(response=>new URL(response.url()).pathname==='/v1/agency/theme.css'&&response.status()===200);
+ f.setStage('native-authority-restored-profile-before-claims');
+ await f.open({reload:true,beforePortfolioClick:async()=>{
+  assert.equal(await profileBeforeClaims.received,200,'the restored agency profile GET is held after upstream 200');
+  profileBeforeClaims.release();assert.equal((await themeAfterProfile).status(),200,'the accepted profile and theme response finish before opening Portfolio');
+ }});
+ const earlyEvents=f.events.slice(earlyOffset),earlyProfile=earlyEvents.find(e=>e.method==='GET'&&e.path==='/v1/agency'),earlyTheme=earlyEvents.find(e=>e.method==='GET'&&e.path==='/v1/agency/theme.css'),earlyClaims=earlyEvents.find(e=>e.method==='GET'&&e.path==='/v1/claims');
+ assert.ok(earlyProfile?.responseHeld&&earlyTheme&&earlyClaims);assert.ok(earlyProfile.responseDeliveredAt<earlyTheme.at&&earlyTheme.at<earlyClaims.at,'profile acceptance and theme finish before the Claims read');
+ assert.equal(await f.page.locator('select[name=policyCarrierSelection]').inputValue(),'');
+
+ const profileAfterClaims=f.holdRead('/v1/agency'),claimsHeld=f.holdRead('/v1/claims'),lateOffset=f.events.length;
+ const browserClaimsResponse=f.page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname==='/v1/claims'&&response.status()===200);
+ f.setStage('native-authority-restored-profile-after-claims');
+ const lateOpen=f.open({reload:true}).then(()=>({ok:true}),error=>({ok:false,error:error.message}));
+ assert.equal(await profileAfterClaims.received,200,'the same-membership profile response is held after upstream 200');
+ assert.equal(await claimsHeld.received,200,'the authorized Claims list also returns 200 while profile is held');
+ const capturedClaims=await claimsHeld.response,claimList=JSON.parse(Buffer.from(capturedClaims.body).toString('utf8'));
+ assert.equal(capturedClaims.status,200);assert.ok(claimList.items?.some(item=>item.id===f.claimId),'the held authorized response contains the exact synthetic claim');
+ claimsHeld.release();const deliveredClaims=await browserClaimsResponse;assert.equal(deliveredClaims.status(),200);await deliveredClaims.body();
+ const claimsEvent=f.events.slice(lateOffset).find(e=>e.method==='GET'&&e.path==='/v1/claims'&&e.responseDeliveredAt);
+ profileAfterClaims.release();
+ const lateOutcome=await lateOpen;
+ const lateProfileEvent=f.events.slice(lateOffset).find(e=>e.method==='GET'&&e.path==='/v1/agency'&&e.responseHeld);
+ assert.ok(claimsEvent&&lateProfileEvent);assert.ok(claimsEvent.responseDeliveredAt<lateProfileEvent.responseDeliveredAt,'Claims 200 is delivered before the profile body');
+ assert.equal(lateOutcome.ok,true,'profile metadata publication does not invalidate the same authorized membership read');
+ await f.page.getByRole('heading',{name:'Propiedades · 1',exact:true}).waitFor({state:'visible'});
+ assert.equal(await f.page.locator('[data-staff-claim-open="'+f.claimId+'"]').count(),0,'the authorized Claims response was opened into the exact claim detail after profile metadata loads');
+ assert.ok(f.events.slice(lateOffset).every(event=>event.method==='GET'),'both orders are read-only');
+ const racedDom=await f.page.locator('body').textContent();assert.doesNotMatch(racedDom,/La cartera o la sesión cambió\. Actualiza la cartera\./);
+ assert.equal(await f.count('policies'),before.policies);assert.equal(await f.count('claims'),before.claims);assert.equal(await f.count('policy_extraction_write_intents'),before.intents);assert.deepEqual((await admin.query('SELECT version,status FROM policy_extraction_drafts WHERE id=$1',[f.draft.id])).rows[0],before.draft);
+ f.setStage('native-authority-verified');await f.page.screenshot({path:path.join(evidence,'authority-profile-order-race-redacted.png'),fullPage:true});
+ await writeFile(path.join(evidence,'authority-profile-order-race.json'),JSON.stringify({actualChrome:true,syntheticSessionBoundary:true,sameAdjusterPrincipalMembershipAndRole:true,permissionWasRestoredBeforeRace:true,profileBeforeClaims:{upstreamStatus:earlyProfile.status,deliveredAt:earlyProfile.responseDeliveredAt,themeRequestAt:earlyTheme.at,claimsRequestAt:earlyClaims.at,opensSuccessfully:true},profileAfterClaims:{profileUpstreamStatus:lateProfileEvent.status,claimsUpstreamStatus:claimsEvent.status,claimsDeliveredAt:claimsEvent.responseDeliveredAt,profileDeliveredAt:lateProfileEvent.responseDeliveredAt,profileOnlyPublicationPreservesAuthorizedRead:true,exactClaimRowPresent:true},allBrowserRequestsReadOnly:true,documents:await f.count('documents'),policies:await f.count('policies'),claims:await f.count('claims'),draft:(await admin.query('SELECT version,status FROM policy_extraction_drafts WHERE id=$1',[f.draft.id])).rows[0],pageErrors:f.pageErrors,externalBlocked:f.externalBlocked,productionEvidence:false},null,2));
+ await writeFile(path.join(evidence,'authority-full-host-facts.json'),JSON.stringify({actualChrome:true,actualIndexBootstrapFullDemo:true,actualGlobalNativeDialog:true,syntheticSessionBoundary:true,realRoleCapabilitiesPatchAndCurrentRead:true,role:'adjuster',mortgageVisibilityUnchanged:true,documentReadRevokedBeforeDialogAccept:true,sourceDraftCarrierRedacted:true,entireDomChecked:true,currentReadDocumentsReadFalse:true,noPrivateReadAfterDenial:true,zeroCommandDispatch:true,policyClaimDraftAndIntentUnchanged:true,explicitRestoreAndReloadNoReplay:true,profileBeforeClaimsOrderSucceeded:true,profileAfterClaimsOrderSucceeded:true,readIdentityChangesRetireReads:true,profileRaceMutationCount:0,productionEvidence:false},null,2));
+});
+test('Actual global Portfolio rejects a held Claims 200 after same-membership claims.read revocation',async t=>{
+ const f=await fixture(t,{label:'claims-read-revocation',browserActorKey:'adjuster-a'}),caps=['claims.read','clients.read','clients.write','documents.read','documents.extract','documents.review_extraction'];
+ await f.changeBrowserCapabilities(caps);const before={policies:await f.count('policies'),claims:await f.count('claims'),intents:await f.count('policy_extraction_write_intents'),draft:(await admin.query('SELECT version,status FROM policy_extraction_drafts WHERE id=$1',[f.draft.id])).rows[0]};
+ const held=f.holdRead('/v1/claims'),offset=f.events.length;f.setStage('native-claims-read-response-held');
+ const opening=f.open({prepare:false,sourceExpected:false,selectClaim:false});
+ assert.equal(await held.received,200,'the Claims response is emitted while the same adjuster membership remains authorized');
+ const captured=await held.response,heldPage=JSON.parse(Buffer.from(captured.body).toString('utf8'));assert.ok(heldPage.items?.some(item=>item.id===f.claimId),'the held 200 contains the exact synthetic Claim');
+ await opening;await f.changeBrowserCapabilities(caps.filter(capability=>capability!=='claims.read'));held.release();
+ await f.page.getByText('No se pudo leer la cartera. Reintenta la lectura.',{exact:true}).waitFor();
+ const currentCaps=f.events.slice(offset).find(e=>e.path==='/v1/agency/my-capabilities'&&e.status===200&&e.capabilityProjection?.claimsRead===false);
+ assert.ok(currentCaps,'a new capabilities read observes the real revocation before page adoption');
+ assert.equal(await f.page.locator('[data-staff-claim-row]').count(),0);assert.equal(await f.page.locator('[data-staff-claim-open="'+f.claimId+'"]').count(),0);
+ const dom=await f.page.locator('body').textContent();assert.doesNotMatch(dom,/T2296 Synthetic property|T2296 approved <b>full host Carrier<\/b>/);
+ assert.ok(f.events.slice(offset).every(event=>event.method==='GET'),'the browser performs reads only during the held-response check');
+ assert.equal(await f.count('policies'),before.policies);assert.equal(await f.count('claims'),before.claims);assert.equal(await f.count('policy_extraction_write_intents'),before.intents);assert.deepEqual((await admin.query('SELECT version,status FROM policy_extraction_drafts WHERE id=$1',[f.draft.id])).rows[0],before.draft);
+ assert.deepEqual(f.pageErrors,[]);assert.deepEqual(f.externalBlocked,[]);f.setStage('native-claims-read-revoked-redacted');
+ await f.page.screenshot({path:path.join(evidence,'claims-read-revoked.png'),fullPage:true});
+ await writeFile(path.join(evidence,'claims-read-revoked.json'),JSON.stringify({actualChrome:true,actualIndexBootstrapFullDemo:true,syntheticSessionBoundary:true,sameAdjusterPrincipalMembershipAndRole:true,heldClaimsResponseStatus:captured.status,heldClaimsBodyContainsExactClaim:true,claimsReadRevokedBeforeRelease:true,currentCapabilitiesRead200WithoutClaimsRead:true,heldPageDiscarded:true,exactClaimRowAbsent:true,allBrowserRequestsReadOnly:true,zeroBusinessWrites:true,counts:{documents:await f.count('documents'),policies:await f.count('policies'),claims:await f.count('claims'),intents:await f.count('policy_extraction_write_intents')},draft:(await admin.query('SELECT version,status FROM policy_extraction_drafts WHERE id=$1',[f.draft.id])).rows[0],pageErrors:f.pageErrors,externalBlocked:f.externalBlocked,productionEvidence:false},null,2));
 });
 test('Actual global hidden Mortgage retires Policy source and intake despite retained document read and write, without command or replay',async t=>{
  const f=await fixture(t,{label:'mortgage',browserActorKey:'adjuster-a'}),caps=['claims.read','clients.read','clients.write','documents.read','documents.write','documents.extract','documents.review_extraction'];await f.changeBrowserCapabilities(caps);await f.open();const form=await f.chooseCatalogCarrier(f.catalog[1]);

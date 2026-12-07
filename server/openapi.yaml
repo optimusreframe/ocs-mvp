@@ -4,7 +4,10 @@ info:
   version: 1.0.0-local
   description: Local OCS API contract. An opaque nextCursor bound to the verified
     actor identity, tenant, path-scoped entities, and active filters or sort
-    order; a cursor never grants access to a resource.
+    order; a cursor never grants access to a resource. Staff requests scoped to an
+    agency may send x-ocs-expected-membership-id with the UUID selected in the
+    workspace. The server resolves the actor from the session and returns 401 if
+    the membership differs, before processing the operation.
 servers:
   - url: http://127.0.0.1:4180/v1
     description: Local OCS API only
@@ -5103,10 +5106,11 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         '409':
-          description: Conflict. The optional closed diagnostic identifies an authorized
-            region change blocked by assignee eligibility; other conflicts omit
-            it.
+          description: Conflict. An optional diagnostic identifies a blocked region change or policyholder removal.
           headers:
+            X-OCS-Claim-Holder-Conflict:
+              description: Present on a currently authorized removal blocked by retention or a dependent record.
+              schema: { type: string, enum: [LINK_PROTECTED] }
             X-OCS-Claim-Region-Conflict:
               description: Present only for a region change blocked by current assignee
                 activation or regional licensing; no member, license, or client
@@ -6502,6 +6506,135 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         default: { $ref: "#/components/responses/DefaultProblem" }
+  /claims/{claimId}/documents/{documentId}/content-upload-intent:
+    get:
+      tags:
+        - Documents
+      operationId: readClaimDocumentContentUploadIntent
+      summary: Read the original Staff membership first upload outcome
+      description: Current claim and document read authority and parent/historical artifact visibility
+        apply. Cancel also requires current document writes. The opaque artifact
+        ID is the committed observation, without current-reference, AV or
+        availability assurance. Unknown is not proof of no historical commit.
+      parameters:
+        - name: claimId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+      responses:
+        "200":
+          description: Minimal current authorized nonce outcome
+          content:
+            application/json:
+              schema: &firstContentUploadOutcome
+                type: object
+                additionalProperties: false
+                required:
+                  - claimId
+                  - documentId
+                  - state
+                  - artifactId
+                properties:
+                  claimId:
+                    type: string
+                    format: uuid
+                  documentId:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                    enum:
+                      - unknown
+                      - created
+                      - cancelled
+                  artifactId:
+                    anyOf:
+                      - type: string
+                        format: uuid
+                      - type: "null"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        default:
+          $ref: "#/components/responses/DefaultProblem"
+  /claims/{claimId}/documents/{documentId}/content-upload-intent/cancel:
+    post:
+      tags:
+        - Documents
+      operationId: cancelClaimDocumentContentUploadIntent
+      summary: Fence a future first upload or recover an already committed artifact
+      description: Current claim and document read authority and parent/historical artifact visibility
+        apply. Cancel also requires current document writes. The opaque artifact
+        ID is the committed observation, without current-reference, AV or
+        availability assurance. Unknown is not proof of no historical commit.
+      parameters:
+        - name: claimId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+      responses:
+        "200":
+          description: Minimal current authorized nonce outcome
+          content:
+            application/json:
+              schema: *firstContentUploadOutcome
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        default:
+          $ref: "#/components/responses/DefaultProblem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {}
   /claims/{claimId}/documents/{documentId}/version-creation-intent:
     get:
       tags:
@@ -9842,6 +9975,35 @@ paths:
           schema:
             type: string
             format: uuid
+  /portal/claims/{claimId}/scope:
+    get:
+      tags: [Claims]
+      operationId: getPolicyholderClaimScope
+      summary: Verify the current Portal session's relationship with a specific claim
+      description: Checks active agency, client, holder and claim relationship independently of optional Portal features. visibilityVersion is the agency Portal visibility policy version returned by the claim list (zero for defaults).
+      security: [{ policyholderPortalSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/ClaimId"
+      responses:
+        "200":
+          description: Current relationship verified.
+          headers:
+            Cache-Control: { schema: { type: string, enum: ["private, no-store"] } }
+            Vary: { schema: { type: string, enum: [Cookie] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [claimId, visibilityVersion]
+                properties:
+                  claimId: { type: string, format: uuid }
+                  visibilityVersion: { type: integer, minimum: 0 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default: { $ref: "#/components/responses/DefaultProblem" }
   /portal/claims/{claimId}/welcome:
     get:
       tags:
@@ -20552,6 +20714,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
         default: { $ref: "#/components/responses/DefaultProblem" }
       requestBody:
         required: true
@@ -20573,6 +20737,8 @@ paths:
                     type: string
                 customFieldMapping:
                   type: object
+                mappedFieldVersions:
+                  $ref: "#/components/schemas/ImportMappedFieldVersions"
                 rows:
                   type: array
                   minItems: 1
@@ -20914,6 +21080,11 @@ paths:
         provider cursors, credentials, lease tokens, raw errors, and source
         records remain unavailable to the API.
       security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - name: x-ocs-export-closure
+          in: header
+          description: Set to 1 to include exportClosed for a ready ClaimWizard head immediately following its persisted terminal proposal.
+          schema: { type: string, enum: ["1"] }
       responses:
         "200":
           description: Bounded source status for the active agency.
@@ -20929,7 +21100,7 @@ paths:
       tags: [ Operations ]
       operationId: requestProviderSyncRestart
       summary: Queue an Admin request to restart from a fresh provider snapshot
-      description: Stores a tenant-scoped request for the provider worker. It does not
+      description: Stores a tenant-scoped request for a changed source or an exactly closed ready ClaimWizard generation. It does not
         contact a provider or reset worker-owned cursors from the API process.
       security: [ { staffSessionCookie: [] } ]
       parameters:
@@ -20965,6 +21136,95 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/claimwizard-export-absences:
+    get:
+      tags: [ Operations ]
+      operationId: listClaimWizardExportAbsences
+      summary: Review absent ClaimWizard row references between two closed exports
+      description: Requires current agency.access.manage, clients.read, claims.read and Mortgage visibility.
+        Both persisted manifests must verify for the same scope. The later export must match the current
+        ready head. Each page returns unique prior row references in checkpoint and row order and the total
+        number of ambiguous missing identities. A reference indicates a pending review.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: previousGeneration, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 2147483647 } }
+        - { name: currentGeneration, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 2147483647 } }
+        - { name: cursor, in: query, schema: { type: string, minLength: 1, maxLength: 500 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        "200":
+          description: Verified references to the earlier export, paginated for review.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [previousGeneration, currentGeneration, items, ambiguousMissing, nextCursor]
+                properties:
+                  previousGeneration: { type: integer, minimum: 1, maximum: 2147483647 }
+                  currentGeneration: { type: integer, minimum: 1, maximum: 2147483647 }
+                  ambiguousMissing: { type: integer, minimum: 0 }
+                  nextCursor:
+                    anyOf: [{ type: string, maxLength: 500 }, { type: "null" }]
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [proposalId, rowNumber]
+                      properties:
+                        proposalId: { type: string, format: uuid }
+                        rowNumber: { type: integer, minimum: 1, maximum: 100 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposal-summaries:
+    get:
+      tags: [ Operations ]
+      operationId: listProviderImportProposalSummaries
+      summary: List proposal counts, snapshot generations and linked import batches
+      description: Requires agency.access.manage, clients.read and claims.read in the
+        active agency. Reads proposal metadata for the selected source. The signed
+        page cursor is bound to this route, the actor and the source. Proposals
+        from earlier snapshot generations are marked stale.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - name: source
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [ ClaimWizard, Airtable, Google Sheets ]
+        - name: selection
+          in: query
+          description: Use partial for conversions with omitted rows. Use exceptions for proposals with at least one visible recorded review exception, including proposals that later became stale or converted. Use pending_exceptions for proposals with an exception awaiting verified correction and corrected_exceptions for proposals with a visible historical correction. A proposal can contain both.
+          schema: { type: string, enum: [partial, exceptions, pending_exceptions, corrected_exceptions] }
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            maxLength: 500
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: Proposal metadata ordered by creation time and id, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderImportProposalSummaryPage"
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         default: { $ref: "#/components/responses/DefaultProblem" }
   /import-center/provider-sync-proposals:
     get:
@@ -21002,6 +21262,346 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/reconciliation:
+    get:
+      tags: [ Operations ]
+      operationId: getProviderProposalReconciliation
+      summary: Read the historical selection for one converted proposal and its linked batch
+      description: Captured ordinals describe the original conversion. Earlier conversions return verified counts and an empty rows array. Includes the current batch status and version.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: batchId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Scoped historical reconciliation for the requested proposal and batch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderProposalReconciliation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/exceptions:
+    get:
+      tags: [ Operations ]
+      operationId: listProviderReviewExceptions
+      summary: List previously recorded review exceptions
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Scoped exception review evidence.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderReviewExceptionPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/rows/{rowNumber}/exception:
+    get:
+      tags: [ Operations ]
+      operationId: getProviderReviewException
+      summary: Read the historical admission of one exception
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: rowNumber, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: Scoped exception review evidence.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderReviewException" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+    put:
+      tags: [ Operations ]
+      operationId: recordProviderReviewException
+      summary: Record an invalid or conflicting ordinal from the current full proposal
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: rowNumber, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 100 } }
+      description: Admission verifies the reviewed classification against the entire unconverted proposal and current mapping. An identical retry returns the original admission after a conversion or change of generation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [snapshotGeneration, checkpointVersion, mappingVersion, classification]
+              properties:
+                snapshotGeneration: { type: integer, minimum: 1, maximum: 2147483647 }
+                checkpointVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                mappingVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                classification: { type: string, enum: [invalid, conflict] }
+      responses:
+        "200":
+          description: Scoped exception review evidence.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderReviewException" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/rows/{rowNumber}/exception/correction/target-status:
+    get:
+      tags: [ Operations ]
+      operationId: getProviderCorrectionTargetStatus
+      summary: Read the current state of the verified destination batch
+      description: Uses only the saved correction to identify the destination and checks current access to both reviewed snapshots. A pending exception has no verified destination.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: rowNumber, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: Current batch status and version alongside the originally verified version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderCorrectionTargetStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/rows/{rowNumber}/exception/correction:
+    get:
+      tags: [ Operations ]
+      operationId: getProviderExceptionCorrection
+      summary: Read the correction of a recorded exception
+      description: Returns pending with the observed origin identity condition, or the original correction after checking current Mortgage access to both snapshots.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: rowNumber, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: The current correction state and original acknowledgment when corrected.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderExceptionCorrection" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+    put:
+      tags: [ Operations ]
+      operationId: correctProviderReviewException
+      summary: Correct a recorded exception using an explicitly selected applied review
+      description: Records the explicit destination once. The later review must have included the same unique source identity and its applied batch must match the reviewed version. Repeating the same decision returns its original receipt, including after reversal.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: rowNumber, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 100 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [targetProposalId, targetBatchId, targetBatchVersion]
+              properties:
+                targetProposalId: { type: string, format: uuid }
+                targetBatchId: { type: string, format: uuid }
+                targetBatchVersion: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The current correction state and original acknowledgment when corrected.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderExceptionCorrection" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/reconciliation/rows/{rowNumber}/resolution:
+    get:
+      tags: [ Operations ]
+      operationId: getProviderRowResolution
+      summary: Read the disposition of one captured omission
+      description: Reads an exact proposal, linked batch and ordinal. Current authority is required on both reviewed snapshots for a resolved disposition.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: rowNumber, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: batchId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The current disposition of this omission, including the original acknowledgment when resolved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRowResolution" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+    put:
+      tags: [ Operations ]
+      operationId: resolveProviderRow
+      summary: Acknowledge an omitted row using a later applied review
+      description: Records the explicit destination once. The later review must have included the same unique source identity and its applied batch must match the reviewed version. Repeating the same decision returns its original receipt, including after reversal.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: rowNumber, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: batchId, in: query, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [targetProposalId, targetBatchId, targetBatchVersion]
+              properties:
+                targetProposalId: { type: string, format: uuid }
+                targetBatchId: { type: string, format: uuid }
+                targetBatchVersion: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The current disposition of this omission, including the original acknowledgment when resolved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRowResolution" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/conversion-intent:
+    get:
+      tags: [ Operations ]
+      operationId: getProviderConversionIntent
+      summary: Look up a reviewed ClaimWizard conversion by its original key
+      description: A created receipt identifies the original batch. An unknown result does not settle an in-flight submission.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: Conversion receipt for this agency, actor, membership, proposal and key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderConversionIntent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/conversion-intent/cancel:
+    post:
+      tags: [ Operations ]
+      operationId: cancelProviderConversionIntent
+      summary: Close a reviewed conversion attempt before it creates a draft
+      description: Serializes with submission of the original key. A created receipt retains the original draft. A cancelled receipt prevents that attempt from creating a draft.
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: {}, additionalProperties: false, maxProperties: 0 }
+      responses:
+        "200":
+          description: Conversion receipt for this agency, actor, membership, proposal and key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderConversionIntent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/DefaultProblem" }
+  /import-center/provider-sync-proposals/{proposalId}/convert-reviewed:
+    post:
+      tags: [ Operations ]
+      operationId: convertReviewedProviderProposal
+      summary: Create a draft from explicitly reviewed ClaimWizard rows
+      security: [ { staffSessionCookie: [] } ]
+      parameters:
+        - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [checkpointVersion, snapshotGeneration, mappingVersion, rows]
+              properties:
+                checkpointVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                snapshotGeneration: { type: integer, minimum: 1, maximum: 2147483647 }
+                mappingVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  items:
+                    oneOf:
+                      - type: object
+                        additionalProperties: false
+                        required: [rowNumber, clientDecision]
+                        properties:
+                          rowNumber: { type: integer, minimum: 1, maximum: 100 }
+                          clientDecision: { const: create_new }
+                      - type: object
+                        additionalProperties: false
+                        required: [rowNumber, clientDecision, clientId, clientVersion]
+                        properties:
+                          rowNumber: { type: integer, minimum: 1, maximum: 100 }
+                          clientDecision: { const: match_existing }
+                          clientId: { type: string, format: uuid }
+                          clientVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+      responses:
+        "201":
+          description: Receipt of the original draft creation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderConversionIntent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
         default: { $ref: "#/components/responses/DefaultProblem" }
   /import-center/provider-sync-proposals/{proposalId}/convert:
     post:
@@ -21088,6 +21688,10 @@ paths:
           in: header
           required: true
           schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        - name: X-OCS-Source-Version-Comparison
+          in: header
+          description: Opt in to declared version comparisons on ClaimWizard rows with import history.
+          schema: { type: string, enum: [ "1" ] }
       requestBody:
         required: true
         content:
@@ -21378,6 +21982,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
         default: { $ref: "#/components/responses/DefaultProblem" }
       requestBody:
         required: true
@@ -21399,6 +22005,8 @@ paths:
                     type: string
                 customFieldMapping:
                   type: object
+                mappedFieldVersions:
+                  $ref: "#/components/schemas/ImportMappedFieldVersions"
                 customerMatches:
                   type: object
                   additionalProperties:
@@ -22912,6 +23520,11 @@ paths:
         - Documents
       operationId: postClaimsByClaimIdDocumentsByDocumentIdContent
       summary: POST /claims/{claimId}/documents/{documentId}/content
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
       responses:
         "201":
           description: Successful response
@@ -22996,8 +23609,23 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
         default: { $ref: "#/components/responses/DefaultProblem" }
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 128 }
+        - name: x-ocs-file-media-type
+          in: header
+          required: true
+          schema: { type: string, enum: [application/pdf, image/jpeg, image/png] }
+        - name: If-Match
+          in: header
+          required: false
+          description: A quoted content version and visibility revision from the reviewed metadata. A guarded retry must retain this value and its original idempotency key.
+          schema: { type: string, example: '"1-1"' }
         - name: claimId
           in: path
           required: true
@@ -37830,6 +38458,18 @@ components:
               - { type: boolean }
               - { type: "null" }
         required: [ fieldKey, label, fieldType, required, canEdit, status, value ]
+    ImportMappedFieldVersions:
+      description: Optional precondition for an uploaded CSV. Include the identity and reviewed version of each mapped editable field. A changed or unavailable field returns HTTP 412.
+      type: array
+      minItems: 1
+      maxItems: 50
+      items:
+        type: object
+        additionalProperties: false
+        required: [id, version]
+        properties:
+          id: { type: string, format: uuid }
+          version: { type: integer, minimum: 1, maximum: 2147483647 }
     ImportPreview:
       type: object
       additionalProperties: false
@@ -37855,6 +38495,14 @@ components:
               rowNumber:
                 type: integer
                 minimum: 1
+              versionComparison:
+                description: Declared revision compared with tenant-scoped import history during ClaimWizard proposal preview.
+                type: object
+                additionalProperties: false
+                required: [ relation, batchStatus ]
+                properties:
+                  relation: { type: string, enum: [ same, changed, unknown ] }
+                  batchStatus: { type: string, enum: [ applied, reversed ] }
               sourceRecordId:
                 type: string
                 maxLength: 128
@@ -38099,6 +38747,36 @@ components:
             - { type: string, format: date-time }
             - { type: "null" }
       required: [ batchId, status, version, itemCount, updatedAt, decidedAt ]
+    ProviderImportProposalSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string, enum: [ ClaimWizard, Airtable, Google Sheets ] }
+        checkpointVersion: { type: integer, minimum: 1 }
+        snapshotGeneration: { type: integer, minimum: 1 }
+        itemCount: { type: integer, minimum: 1, maximum: 100 }
+        status: { type: string, enum: [ pending_review, stale ] }
+        createdAt: { type: string, format: date-time }
+        conversion:
+          anyOf:
+            - { $ref: "#/components/schemas/ProviderImportConversionSummary" }
+            - { type: "null" }
+      required: [ id, source, checkpointVersion, snapshotGeneration, itemCount, status, createdAt, conversion ]
+    ProviderImportProposalSummaryPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ProviderImportProposalSummary" }
+        nextCursor:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: "null"
+      required: [ items, nextCursor ]
     ProviderImportReviewProposal:
       type: object
       additionalProperties: false
@@ -38151,6 +38829,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        exportClosed:
+          type: boolean
+          enum: [true]
         source:
           type: string
           enum: [ ClaimWizard, Airtable, Google Sheets ]
@@ -38423,6 +39104,114 @@ components:
             - type: string
               maxLength: 500
             - type: "null"
+    ProviderReviewExceptionPage:
+      type: object
+      additionalProperties: false
+      required: [proposalId, items]
+      properties:
+        proposalId: { type: string, format: uuid }
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ProviderReviewException" }
+    ProviderReviewException:
+      type: object
+      additionalProperties: false
+      required: [proposalId, rowNumber, state, snapshotGeneration, checkpointVersion, mappingVersion, classification, recordedBy, recordedAt]
+      properties:
+        proposalId: { type: string, format: uuid }
+        rowNumber: { type: integer, minimum: 1, maximum: 100 }
+        state: { type: string, enum: [unrecorded, recorded] }
+        snapshotGeneration: { type: [integer, 'null'], minimum: 1 }
+        checkpointVersion: { type: [integer, 'null'], minimum: 1 }
+        mappingVersion: { type: [integer, 'null'], minimum: 1 }
+        classification: { type: [string, 'null'], enum: [invalid, conflict, null] }
+        recordedBy: { type: [string, 'null'], format: uuid }
+        recordedAt: { type: [string, 'null'], format: date-time }
+    ProviderCorrectionTargetStatus:
+      type: object
+      additionalProperties: false
+      required: [proposalId, rowNumber, targetProposalId, targetBatchId, targetRowNumber, verifiedBatchVersion, currentBatchVersion, currentBatchStatus]
+      properties:
+        proposalId: { type: string, format: uuid }
+        rowNumber: { type: integer, minimum: 1, maximum: 100 }
+        targetProposalId: { type: string, format: uuid }
+        targetBatchId: { type: string, format: uuid }
+        targetRowNumber: { type: integer, minimum: 1, maximum: 100 }
+        verifiedBatchVersion: { type: integer, minimum: 1 }
+        currentBatchVersion: { type: integer, minimum: 1 }
+        currentBatchStatus: { type: string, enum: [applied, reversed] }
+    ProviderExceptionCorrection:
+      type: object
+      additionalProperties: false
+      required: [proposalId, rowNumber, state, pendingReason, targetProposalId, targetBatchId, targetRowNumber, targetBatchVersion, targetCheckpointVersion, targetSnapshotGeneration, correctedBy, correctedAt]
+      properties:
+        proposalId: { type: string, format: uuid }
+        rowNumber: { type: integer, minimum: 1, maximum: 100 }
+        state: { type: string, enum: [pending, corrected] }
+        pendingReason: { type: [string, 'null'], enum: [unusable_source_identity, ambiguous_source_identity, awaiting_verification, null] }
+        targetProposalId: { type: [string, 'null'], format: uuid }
+        targetBatchId: { type: [string, 'null'], format: uuid }
+        targetRowNumber: { type: [integer, 'null'], minimum: 1, maximum: 100 }
+        targetBatchVersion: { type: [integer, 'null'], minimum: 1 }
+        targetCheckpointVersion: { type: [integer, 'null'], minimum: 1 }
+        targetSnapshotGeneration: { type: [integer, 'null'], minimum: 1 }
+        correctedBy: { type: [string, 'null'], format: uuid }
+        correctedAt: { type: [string, 'null'], format: date-time }
+    ProviderRowResolution:
+      type: object
+      additionalProperties: false
+      required: [proposalId, batchId, rowNumber, state, targetProposalId, targetBatchId, targetRowNumber, targetBatchVersion, targetCheckpointVersion, targetSnapshotGeneration, resolvedBy, resolvedAt]
+      properties:
+        proposalId: { type: string, format: uuid }
+        batchId: { type: string, format: uuid }
+        rowNumber: { type: integer, minimum: 1, maximum: 100 }
+        state: { type: string, enum: [unresolved, resolved] }
+        targetProposalId: { type: [string, 'null'], format: uuid }
+        targetBatchId: { type: [string, 'null'], format: uuid }
+        targetRowNumber: { type: [integer, 'null'], minimum: 1, maximum: 100 }
+        targetBatchVersion: { type: [integer, 'null'], minimum: 1 }
+        targetCheckpointVersion: { type: [integer, 'null'], minimum: 1 }
+        targetSnapshotGeneration: { type: [integer, 'null'], minimum: 1 }
+        resolvedBy: { type: [string, 'null'], format: uuid }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+    ProviderProposalReconciliation:
+      type: object
+      additionalProperties: false
+      required: [proposalId, batchId, source, batchStatus, batchVersion, evidence, proposalItemCount, includedCount, omittedCount, rows]
+      properties:
+        proposalId: { type: string, format: uuid }
+        batchId: { type: string, format: uuid }
+        source: { type: string, enum: [ClaimWizard] }
+        batchStatus: { type: string, enum: [draft, pending, rejected, cancelled, applied, reversed] }
+        batchVersion: { type: integer, minimum: 1 }
+        evidence: { type: string, enum: [captured, counts_only] }
+        proposalItemCount: { type: integer, minimum: 1, maximum: 100 }
+        includedCount: { type: integer, minimum: 1, maximum: 100 }
+        omittedCount: { type: integer, minimum: 0, maximum: 99 }
+        rows:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [rowNumber, status, included]
+            properties:
+              rowNumber: { type: integer, minimum: 1, maximum: 100 }
+              status: { type: string, enum: [new_candidate, existing_match, conflict, already_imported, invalid] }
+              included: { type: boolean }
+    ProviderConversionIntent:
+      type: object
+      additionalProperties: false
+      required: [proposalId, state, batchId, checkpointVersion, snapshotGeneration, mappingVersion, itemCount]
+      properties:
+        proposalId: { type: string, format: uuid }
+        state: { type: string, enum: [created, unknown, cancelled] }
+        batchId: { type: [string, 'null'], format: uuid }
+        checkpointVersion: { type: [integer, 'null'], minimum: 1 }
+        snapshotGeneration: { type: [integer, 'null'], minimum: 1 }
+        mappingVersion: { type: [integer, 'null'], minimum: 1 }
+        itemCount: { type: [integer, 'null'], minimum: 1, maximum: 100 }
     ImportBatch:
       type: object
       additionalProperties: false
@@ -45457,11 +46246,16 @@ components:
               version:
                 type: integer
                 minimum: 1
+                maximum: 2147483647
               status:
                 type: string
                 const: published
               isCurrent:
                 type: boolean
+                description: True only for the agency's effective version, ordered by version descending then workflow ID descending.
+              isLatestInLineage:
+                type: boolean
+                description: True only for the latest published version with this workflow ID; rollback concurrency remains scoped to this lineage.
               initialStage:
                 type: string
                 minLength: 1
@@ -45520,6 +46314,7 @@ components:
               - version
               - status
               - isCurrent
+              - isLatestInLineage
               - initialStage
               - stages
               - transitions
@@ -45545,11 +46340,16 @@ components:
             version:
               type: integer
               minimum: 1
+              maximum: 2147483647
             status:
               type: string
               const: published
             isCurrent:
               type: boolean
+              description: True only for the agency's effective version, ordered by version descending then workflow ID descending.
+            isLatestInLineage:
+              type: boolean
+              description: True only for the latest published version with this workflow ID; rollback concurrency remains scoped to this lineage.
             initialStage:
               type: string
               minLength: 1
@@ -45608,6 +46408,7 @@ components:
             - version
             - status
             - isCurrent
+            - isLatestInLineage
             - initialStage
             - stages
             - transitions

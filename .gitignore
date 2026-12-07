@@ -1,6 +1,7 @@
 # Reproducible dependencies and generated output.
 node_modules/
 dist/
+dist-staff/
 .local-release/
 .checkpoint-publish/
 .checkpoint-local/

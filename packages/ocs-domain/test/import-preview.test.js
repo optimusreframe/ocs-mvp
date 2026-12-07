@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DomainError } from '../src/errors.js';
-import { previewClaimImport } from '../src/import-preview.js';
+import { normalizeClaimNumber, previewClaimImport } from '../src/index.js';
 
 const mapping={sourceRecordId:'id',claimNumber:'claim_no',customerName:'insured',lossDate:'loss_date',lossType:'loss_type',propertyAddress:'address',propertyCity:'city',propertyRegion:'state',propertyPostalCode:'zip'};
 const row=(overrides={})=>({id:'SRC-DEMO-1',claim_no:'CW-1001',insured:'Demo Person One',loss_date:'2026-09-18',loss_type:'Water',address:'100 Demo Street',city:'Orlando',state:'FL',zip:'32801',bank_account:'SYNTHETIC-DO-NOT-COPY',...overrides});
@@ -168,4 +168,46 @@ test('import preview rejects empty, oversized, malformed source rows and missing
   assert.throws(()=>previewClaimImport({rows:[row()],mapping:null}),DomainError);
   assert.throws(()=>previewClaimImport({rows:[null],mapping}),DomainError);
   assert.throws(()=>previewClaimImport({rows:Array.from({length:1001},()=>row()),mapping}),DomainError);
+});
+
+test('public claim number identity distinguishes absent input from the indexed empty string',()=>{
+  assert.deepEqual(['Faß1','Fass1','Fa1','-#','☃','', '   ',undefined,null].map(normalizeClaimNumber),
+    ['FA1','FASS1','FA1','','',null,null,null,null]);
+});
+
+test('claim number comparison follows the tenant index while preserving the submitted number',()=>{
+  const check=(value,stored)=>previewClaimImport({rows:[row({claim_no:value})],mapping,
+    existingClaims:[{claimNumber:stored,reference:'existing synthetic claim'}]}).rows[0];
+  for(const [submitted,stored,status] of [
+    ['Faß1','Fass1','new_candidate'],['Faß1','Fa1','existing_match'],
+    ['FaSs-1','FASS 1','existing_match'],[1001,'10-01','existing_match'],
+  ]){
+    const result=check(submitted,stored);
+    assert.equal(result.status,status,JSON.stringify([submitted,stored]));
+    assert.equal(result.existingReference,status==='existing_match'?'existing synthetic claim':null);
+    assert.equal(result.claim.claimNumber,String(submitted));
+  }
+  const source=['Faß1','Fass1','Fa1'];
+  const preview=previewClaimImport({rows:source.map((claim_no,i)=>row({id:'ID-'+i,claim_no})),mapping});
+  assert.deepEqual(preview.rows.map(entry=>entry.status),['conflict','new_candidate','conflict']);
+  assert.deepEqual(preview.rows.map(entry=>entry.claim.claimNumber),source);
+});
+
+test('a present symbol-only claim number participates in the empty tenant index key; a missing claim number stays invalid',()=>{
+  const source=['##','☃','  ','',undefined];
+  const input=source.map((value,i)=>{
+    const data=row({id:'ID-'+i});
+    if(value===undefined)delete data.claim_no;else data.claim_no=value;
+    return data;
+  });
+  const alone=previewClaimImport({rows:[input[0]],mapping,existingClaims:[{claimNumber:null},{claimNumber:'   '}]});
+  assert.equal(alone.rows[0].status,'new_candidate');assert.equal(alone.rows[0].claim.claimNumber,'##');
+  const stored=previewClaimImport({rows:[input[0],...input.slice(2)],mapping,existingClaims:[{claimNumber:'!!!',reference:'synthetic symbols'}]});
+  assert.deepEqual(stored.rows.map(entry=>[entry.status,entry.existingReference]),[
+    ['existing_match','synthetic symbols'],['invalid',null],['invalid',null],['invalid',null],
+  ]);
+  const duplicate=previewClaimImport({rows:input,mapping});
+  assert.deepEqual(duplicate.rows.map(entry=>entry.status),['conflict','conflict','invalid','invalid','invalid']);
+  for(const item of duplicate.rows.slice(0,2))assert.ok(item.issues.some(issue=>issue.includes('(filas 1 y 2)')));
+  for(const item of duplicate.rows.slice(2))assert.ok(item.issues.some(issue=>issue.includes('Faltan campos: claimNumber')));
 });

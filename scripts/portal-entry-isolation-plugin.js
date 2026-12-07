@@ -4,7 +4,8 @@ export function createPortalEntryIsolationPlugin() {
     name: 'ocs-isolate-public-portal-entry', apply: 'build',
     transformIndexHtml: {
       order: 'post',
-      handler(html) {
+      handler(html, context) {
+        if (context?.path && context.path !== '/index.html') return html;
         return html.replace(/<body\b([^>]*)>/i, (tag, attrs) => {
           if (/\bclass=/.test(attrs)) return tag.replace(/class="([^"]*)"/, 'class="$1 ocs-entry-pending"');
           return `<body${attrs} class="ocs-entry-pending">`;

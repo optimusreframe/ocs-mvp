@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPortalProductionReader, validatePortalClaimPage } from './portal-production-reader.js';
+import { createPortalProductionReader,validatePortalClaimPage,readPortalPageWithFreshScope } from './portal-production-reader.js';
 const agencyId = 'd2311000-0000-4000-8000-000000000001';
 const claimId = 'd2313000-0000-4000-8000-000000000001';
 const documentId = 'd2313000-0000-4000-8000-000000000002';
 const page = () => ({ items: [{ id: claimId, claimNumber: 'SYNTHETIC-2313', lossType: null, lossDate: null, status: null, documents: [{ id: documentId, fileName: '../synthetic.txt', version: 1 }] }], nextCursor: null, visibility: { progress: false, documents: true, requests: false, appointments: false, support: false, version: 1, externalServices: false } });
 const response = body => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
-function fixture(replies) {
-  const client = { snapshot: { status: 'authenticated', generation: 1, agencyId } }; const calls = [];
-  const reader = createPortalProductionReader({ client, origin: 'https://ocs.example.invalid', fetchImpl: async (url, options) => { calls.push({ url, options }); const next = replies.shift(); assert.ok(next); return typeof next === 'function' ? next() : next; } });
-  return { reader, client, calls };
+function fixture(replies,scopeProof=()=>response({claimId,visibilityVersion:1})) {
+  const client = { snapshot: { status: 'authenticated', generation: 1, agencyId } }; const calls = [],scopeCalls=[],deniedClaims=[];
+  const reader = createPortalProductionReader({ client, onClaimDenied: id => deniedClaims.push(id), origin: 'https://ocs.example.invalid', fetchImpl: async (url, options) => { if(new URL(url).pathname.endsWith('/scope')){scopeCalls.push({url,options});return scopeProof(url,scopeCalls.length);}
+    calls.push({ url, options }); const next = replies.shift(); assert.ok(next); return typeof next === 'function' ? next() : next; } });
+  return { reader, client, calls,scopeCalls,deniedClaims };
 }
 const wait = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 for (const change of [b => { b.extra = true; }, b => { b.visibility.documents = 'true'; }, b => { b.visibility.externalServices = true; }, b => { b.items[0].id = '../other'; }, b => { b.items.push(b.items[0]); }, b => { b.items[0].documents.push(b.items[0].documents[0]); }, b => { b.items[0].documents[0].version = 0; }, b => { b.nextCursor = 5; }, b => { b.items[0].claimNumber = ''; }]) {
@@ -73,4 +74,38 @@ test('a newly loaded page invalidates a workspace scope even for the same claim'
   const { reader } = fixture([response(page()), response(page())]); await reader.readClaims();
   const scope = reader.captureClaimScope(claimId); await reader.readClaims(); assert.equal(reader.claimScopeIsCurrent(scope), false);
   assert.equal(reader.claimScopeIsCurrent(reader.captureClaimScope(claimId)), true); reader.invalidate(); assert.equal(reader.captureClaimScope(claimId), null);
+});
+test('refuses an authorized but delayed claim page if exact linkage was withdrawn before adoption',async()=>{
+ const proof=wait(),called=wait(),f=fixture([response(page())],async()=>{called.resolve();return proof.promise;});
+ const pending=f.reader.readClaims();await called.promise;proof.resolve(new Response(null,{status:404}));
+ await assert.rejects(pending,{status:404,claimScopeUnverified:true});assert.equal(f.reader.captureClaimScope(claimId),null);
+ assert.equal(new URL(f.scopeCalls[0].url).pathname,'/v1/portal/claims/'+claimId+'/scope');
+ assert.equal(f.scopeCalls[0].options.cache,'no-store');assert.equal(f.scopeCalls[0].options.credentials,'same-origin');
+});
+test('refuses bytes already read when exact claim authority or visibility is no longer valid',async()=>{
+ for(const failure of [new Response(null,{status:404}),response({claimId,visibilityVersion:2})]){
+   const f=fixture([response(page()),new Response('sensitive')],(_url,n)=>n===3?failure:response({claimId,visibilityVersion:1}));
+   await f.reader.readClaims();let revoked=0;
+   const r=await f.reader.download(claimId,documentId,{download:()=>assert.fail(),redact:()=>revoked++});
+   assert.equal(revoked,1);assert.equal(r.status,'denied');assert.equal(f.reader.captureClaimScope(claimId),null);
+ }
+});
+test('one new first page restores B after A is withdrawn from an older A+B page without changing session',async()=>{
+ const old=page(),other={...old.items[0],id:documentId,claimNumber:'Authorized B',documents:[]};old.items.push(other);
+ const fresh={...old,items:[other]},released=wait(),started=wait();
+ const h=fixture([response(old),response(fresh)],async url=>{
+   if(new URL(url).pathname.includes(claimId)){started.resolve();await released.promise;return new Response(null,{status:404});}
+   return response({claimId:documentId,visibilityVersion:1});
+ });
+ const pending=readPortalPageWithFreshScope(h.reader,'old-cursor',()=>true);await started.promise;released.resolve();const actual=await pending;
+ assert.deepEqual(h.deniedClaims,[claimId]);assert.equal(actual.cursor,null);assert.deepEqual(actual.page.items.map(row=>row.id),[documentId]);assert.ok(h.reader.captureClaimScope(documentId));assert.equal(h.reader.captureClaimScope(claimId),null);
+ assert.deepEqual(h.calls.map(c=>new URL(c.url).searchParams.get('cursor')),['old-cursor',null]);assert.equal(h.client.snapshot.status,'authenticated');
+});
+test('a temporary or malformed exact proof stays a read error, leaves authentication intact, and can be retried',async()=>{
+ for(const reply of [new Response(null,{status:503}),response({claimId:documentId,visibilityVersion:1})]){
+   let temporary=true;const h=fixture([response(page()),response(page())],()=>temporary?reply:response({claimId,visibilityVersion:1}));
+   await assert.rejects(readPortalPageWithFreshScope(h.reader,null,()=>true),{claimScopeUnverified:true});assert.equal(h.calls.length,1);assert.deepEqual(h.deniedClaims,[]);
+   assert.equal(h.client.snapshot.status,'authenticated');assert.equal(h.reader.captureClaimScope(claimId),null);temporary=false;
+   assert.equal((await readPortalPageWithFreshScope(h.reader,null,()=>true)).page.items.length,1);
+ }
 });

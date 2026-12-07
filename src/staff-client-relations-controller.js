@@ -2,6 +2,18 @@ import{canAccessCustomerTab}from'./customer-tab-permissions.js';
 export const staffClientRelationStatuses=kind=>kind==='profile'?['active','archived','deleted']:kind==='claims'?['all','open','closed']:kind==='tasks'?['all','open','in_progress','blocked','done','cancelled']:kind==='documents'?['all','metadata_only','quarantined','available_internal','archived']:kind==='activity'?[]:['active','archived'];
 export const staffClientRelationTabs=Object.freeze(['profile','claims','tasks','documents','properties','policies','mortgages','activity','notes']);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export async function readStaffClientRelationPage(client,clientId,kind,cursor,filter,capabilities){
+  if(kind==='profile')return capabilities.includes('claims.write')?client.readPolicyholders(clientId,{cursor,limit:25,status:filter}):Object.freeze({items:Object.freeze([]),nextCursor:null});
+  if(kind==='claims')return client.list({clientId,cursor,sort:'updated_desc',status:filter==='all'?'':filter});
+  if(kind==='tasks')return client.readTasks({clientId},{cursor,limit:25,status:filter==='all'?'':filter});
+  if(kind==='documents')return client.readDocuments({clientId,cursor,limit:25,status:filter==='all'?'':filter});
+  if(kind==='properties')return client.readProperties(clientId,cursor,{limit:25,status:filter});
+  if(kind==='policies')return client.readPolicies(clientId,cursor,{limit:25,status:filter});
+  if(kind==='mortgages')return client.readClientMortgages(clientId,{cursor,status:filter});
+  if(kind==='notes')return client.readClientNotes(clientId,{cursor,status:filter});
+  return client.readClientActivity(clientId,{cursor});
+ }
+
 export function createStaffClientRelationsController({client,clientId,getContext,current:owner=()=>true,blocked=()=>false,onProfile=()=>{},onDenied=()=>{}}={}){
  if(!uuid.test(clientId||'')||typeof getContext!=='function')throw new TypeError('A fixed client relation scope is required.');
  const auth=getContext(),agencyId=auth?.selectedAgency?.agencyId,member=auth?.selectedAgency?.membershipId,role=auth?.selectedAgency?.role;let alive=true,generation=0,tab='profile',page=null,profile=null,capabilities=[],accessPolicy=null,authority=null,verified=false,busy=false,error='';const listeners=new Set(),filters=Object.fromEntries(staffClientRelationTabs.map(k=>[k,staffClientRelationStatuses(k)[0]??'']));
@@ -9,17 +21,6 @@ export function createStaffClientRelationsController({client,clientId,getContext
  const emit=()=>{if(current())for(const fn of listeners)fn()},allowed=kind=>verified&&canAccessCustomerTab(kind,k=>capabilities.includes(k),accessPolicy);
  const own=token=>current()&&generation===token&&!blocked();
  async function deny(e,parent){if(!current())return;page=null;error=e.status===401?'session':'denied';if(parent||e.status===401){verified=false;profile=null;capabilities=[];accessPolicy=null;await onDenied(e)}emit()}
- async function read(kind,cursor){
-  if(kind==='profile')return capabilities.includes('claims.write')?client.readPolicyholders(clientId,{cursor,limit:25,status:filters[kind]}):Object.freeze({items:Object.freeze([]),nextCursor:null});
-  if(kind==='claims')return client.list({clientId,cursor,sort:'updated_desc',status:filters[kind]==='all'?'':filters[kind]});
-  if(kind==='tasks')return client.readTasks({clientId},{cursor,limit:25,status:filters[kind]==='all'?'':filters[kind]});
-  if(kind==='documents')return client.readDocuments({clientId,cursor,limit:25,status:filters[kind]==='all'?'':filters[kind]});
-  if(kind==='properties')return client.readProperties(clientId,cursor,{limit:25,status:filters[kind]});
-  if(kind==='policies')return client.readPolicies(clientId,cursor,{limit:25,status:filters[kind]});
-  if(kind==='mortgages')return client.readClientMortgages(clientId,{cursor,status:filters[kind]});
-  if(kind==='notes')return client.readClientNotes(clientId,{cursor,status:filters[kind]});
-  return client.readClientActivity(clientId,{cursor});
- }
  const api={current,blocked:()=>blocked(),
   get state(){if(!current())return{tab:'profile',page:null,profile:null,capabilities:[],allowed:[],verified:false,busy:false,error:'contextChanged'};return{tab,filter:filters[tab],page,profile,capabilities:[...capabilities],allowed:staffClientRelationTabs.filter(allowed),verified,busy,error}},
   subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
@@ -34,7 +35,7 @@ export function createStaffClientRelationsController({client,clientId,getContext
     stage='parent';freshProfile=await client.readClient(clientId);if(!own(token))return false;if(freshProfile.id!==clientId)throw Object.assign(Error(),{status:404});profile=freshProfile;authority=freshAuthority;onProfile(freshProfile,snapshot);if(!own(token))return false;
     if(kind==='profile'&&filters.profile==='deleted'&&!['clients.read','clients.write','claims.write'].every(k=>capabilities.includes(k))){filters.profile='active';error='unavailable';return false}
     if(!allowed(kind)){error='unavailable';return false}if(append&&(priorAuthority!==freshAuthority||priorVersion!==freshProfile.version))throw Object.assign(Error(),{status:409});
-    stage='read';const next=await read(kind,cursor);if(!own(token))return false;
+    stage='read';const next=await readStaffClientRelationPage(client,clientId,kind,cursor,filters[kind],capabilities);if(!own(token))return false;
     if(next.items.some(row=>['profile','claims','properties','policies','documents','tasks'].includes(kind)&&row.clientId!==clientId||kind==='tasks'&&row.claimId!==null)||new Set(next.items.map(r=>r.id)).size!==next.items.length)throw Object.assign(Error(),{status:409});
     if(append&&(next.nextCursor===cursor||next.items.some(r=>prior.items.some(old=>old.id===r.id))))throw Object.assign(Error(),{status:409});
     page=Object.freeze({...next,items:Object.freeze(append?[...prior.items,...next.items]:[...next.items])});return true;

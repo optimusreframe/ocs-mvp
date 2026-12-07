@@ -5,6 +5,30 @@ const text=(v,n)=>typeof v==='string'&&v.trim().length>0&&v.length<=n,date=v=>ty
 export function clientAssetScope(clientId,entity,kind='create',targetId=null,version=null,key=null){if(!clientAssetId(clientId)||!['property','policy'].includes(entity)||!['create','update'].includes(kind)||!(kind==='create'?targetId===null&&version===null:clientAssetId(targetId)&&Number.isInteger(version)&&version>=1&&version<=2147483647)||key!==null&&(typeof key!=='string'||key.length<16||key.length>128))throw TypeError('Invalid client asset intent scope.')}
 export function clientAssetFields(entity,kind,fields){
  if(!['property','policy'].includes(entity)||!['create','update'].includes(kind))throw TypeError('Invalid client asset operation.');
+ if(entity==='policy'&&kind==='update'&&closedAssetObject(fields,['carrierId','carrierVersion','carrierName'])){
+   if(!clientAssetId(fields.carrierId)||!Number.isInteger(fields.carrierVersion)||fields.carrierVersion<1||fields.carrierVersion>2147483647||!text(fields.carrierName,120))throw TypeError('Invalid Policy Carrier selection.');
+   return Object.freeze({carrierId:fields.carrierId,carrierVersion:fields.carrierVersion,carrierName:fields.carrierName});
+ }
+ if(kind==='update'&&closedAssetObject(fields,['status'])){
+   if(!['active','archived'].includes(fields.status))throw TypeError('Invalid asset status.');
+   return Object.freeze({status:fields.status});
+ }
+ const editable=entity==='property'?['addressLine1','city','region','postalCode']:['effectiveDate','expirationDate'];
+ if(kind==='update'&&closedAssetObject(fields,[],editable)&&Object.keys(fields).length){
+   const result={};
+   for(const field of Object.keys(fields)){
+     const value=fields[field];
+     if(entity==='property'){
+       if(!text(value,{addressLine1:200,city:100,region:2,postalCode:16}[field])||field==='region'&&!/^[A-Z]{2}$/.test(value))throw TypeError('Invalid property fields.');
+       result[field]=value.trim();
+     }else{
+       if(!(field==='expirationDate'&&value===null)&&!date(value))throw TypeError('Invalid policy dates.');
+       result[field]=value;
+     }
+   }
+   if(result.expirationDate&&result.effectiveDate&&result.expirationDate<result.effectiveDate)throw TypeError('Invalid policy dates.');
+   return Object.freeze(result);
+ }
  const required=entity==='property'?['addressLine1','city','region','postalCode']:['carrierName','effectiveDate',...(kind==='create'?['propertyId','policyNumber']:[])];if(kind==='update')required.push('status');
  if(!closedAssetObject(fields,required,entity==='policy'?['carrierId','carrierVersion','expirationDate',...(kind==='update'?['policyNumber']:[])]:[]))throw TypeError('Invalid client asset fields.');let body;
  if(entity==='property'){if(!text(fields.addressLine1,200)||!text(fields.city,100)||!/^[A-Z]{2}$/.test(fields.region||'')||!text(fields.postalCode,16))throw TypeError('Invalid property fields.');body={addressLine1:fields.addressLine1.trim(),city:fields.city.trim(),region:fields.region,postalCode:fields.postalCode.trim()}}

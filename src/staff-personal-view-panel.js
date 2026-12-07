@@ -23,7 +23,7 @@ export function renderStaffPersonalViews(context,document=globalThis.document){
  if(!controller)return null;
  return renderPersonalViewPanel(controller,{document,columns:[...STAFF_CLAIM_VIEW_COLUMNS,...(context.staffClaimsPage?.customFieldColumns??[]).map(field=>({key:'custom:'+field.fieldKey,label:field.label}))],sharedHost:claimSharedViewHost(context,controller),hasClientFilter:Boolean(context.staffClaimsClientFilter),clearClient:()=>controller.clearClient()});
 }
-export function renderPersonalViewPanel(controller,{document=globalThis.document,columns=STAFF_CLAIM_VIEW_COLUMNS,text=personalText,sharedHost=null,hasClientFilter=false,clearClient=()=>{}}={}){
+export function renderPersonalViewPanel(controller,{document=globalThis.document,columns=STAFF_CLAIM_VIEW_COLUMNS,text=personalText,sharedHost=null,hasClientFilter=false,clearClient=()=>{},onSharedViewsChange=()=>{}}={}){
  if(!controller?.allowed())return null;
  let m=mounts.get(controller);
  if(!m){m={document,root:null,unsubscribe:null,epoch:0,painting:false,pending:null,localPending:null};const supersede=event=>{if(!m.painting&&(event.type!=='focusin'||!m.root?.contains?.(event.target))){m.epoch++;m.pending=null;m.localPending=null}};
@@ -53,7 +53,7 @@ export function renderPersonalViewPanel(controller,{document=globalThis.document
   if(s.pending){root.append(el('p','pending'),button('read',()=>controller.recover()),button('fence',()=>controller.recover('fence')));if(s.canRetry)root.append(button('retry',()=>controller.recover('retry')));}
   if(s.mutationPending){root.append(button('retryMutation',()=>controller.retryMutation()),button('reread',()=>controller.reread()));}
   const status=el('p');status.setAttribute('role','status');status.dataset.personalViewStatus='';status.textContent=text(s.storageError?'storage':s.busy?'loading':s.message);root.append(status);
-  const shared=renderSharedViewsLauncher(controller,sharedHost,{document,notify:paint});if(shared)root.append(shared);
+  const shared=renderSharedViewsLauncher(controller,sharedHost,{document,notify:()=>{paint();onSharedViewsChange()}});if(shared)root.append(shared);
   m.painting=false;finishShared();if(restore(m,focused))m.localPending=null;
  };
  m.unsubscribe=controller.subscribe(paint);paint();return root;

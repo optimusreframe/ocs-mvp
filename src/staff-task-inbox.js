@@ -1,3 +1,4 @@
+import {inboxLabel} from './staff-task-inbox-labels.js';
 import {createInboxTaskActivity,appendInboxTaskActivity} from './inbox-task-activity.js';
 import {createInboxBoardMoves} from './inbox-board-moves.js';
 import {appendInboxLayoutSwitch,appendInboxTaskCollection} from './inbox-task-board-view.js';
@@ -18,7 +19,8 @@ import {createInboxChecklistMutations} from './inbox-checklist-mutations.js';
 import { toDateTimeLocalValue } from './datetime-local-value.js';
 import { taskCompletionReadiness, taskCompletionReadinessMessage } from './task-completion-readiness.js';
 
-const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
+const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = inboxLabel(text); return node; };
+const literal=(tag,cls,text)=>{const node=el(tag,cls);node.textContent=text;return node;};
 const TASK_STATES = [['', 'Todos'], ['open', 'Abiertas'], ['in_progress', 'En curso'], ['blocked', 'Bloqueadas'], ['done', 'Completadas'], ['cancelled', 'Canceladas']];
 const TRANSITIONS = { open: ['in_progress', 'blocked', 'done', 'cancelled'], in_progress: ['blocked', 'done', 'cancelled'], blocked: ['open', 'in_progress', 'done', 'cancelled'] };
 const STATUS_LABELS = { open: 'Abierta', in_progress: 'En curso', blocked: 'Bloqueada', done: 'Completada', cancelled: 'Cancelada' };
@@ -26,9 +28,9 @@ const selectedTaskParent = selection => selection.startsWith('client:') ? { clai
 const taskParent = task => task.clientId ? { claimId: null, clientId: task.clientId } : task.claimId;
 const PRIORITY_LABELS = { low: 'Baja', normal: 'Normal', high: 'Alta', urgent: 'Urgente' };
 
-export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenClaim = () => {}, openCreate = false, initialTaskId = null, initialLayout = 'list', getContext = () => '', commandStorage } = {}) {
+export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenClaim = () => {}, onOpenClient, onOpenClaimTask, initialFilters, openCreate = false, initialTaskId = null, initialLayout = 'list', getContext = () => '', commandStorage } = {}) {
   if (!client || typeof client.readTasks !== 'function' || typeof client.capabilities !== 'function') throw new TypeError('The authenticated task workspace is required.');
-  const state = { layout:initialLayout==='board'?'board':'list',layoutEpoch:0,boardPreparing:false,boardError:'', capabilities: [], query: '', status: '', sort: 'updated_desc', cursor: null, page: null, loading: false, error: '', notice: '', detail: null, generation: 0, detailGeneration: 0, mutation: false, mutationRetry: null, createOpen: openCreate, createLoading: false, createSaving: false, createError: '', createAssigneeError: '', createClaims: [], createClaimsCursor: null, createClaimsQuery: '', createClaimId: '', createClients: [], createClientsCursor: null, createClientsQuery: '', createClientsLoading: false, createClientError: '', createClientsRequest: 0, createAssignees: [], createAssigneeCursor: null, createAssigneesLoading: false, createDraft: null, createRetry: null, createGeneration: 0, createClaimsRequest: 0, createAssigneeRequest: 0, contextKey: null };
+  const state = { layout:initialLayout==='board'?'board':'list',layoutEpoch:0,boardPreparing:false,boardError:'', capabilities: [], query: initialFilters?.query ?? '', status: initialFilters?.status ?? '', sort: initialFilters?.sort ?? 'updated_desc', cursor: null, page: null, loading: false, error: '', notice: '', detail: null, generation: 0, detailGeneration: 0, mutation: false, mutationRetry: null, createOpen: openCreate, createLoading: false, createSaving: false, createError: '', createAssigneeError: '', createClaims: [], createClaimsCursor: null, createClaimsQuery: '', createClaimId: '', createClients: [], createClientsCursor: null, createClientsQuery: '', createClientsLoading: false, createClientError: '', createClientsRequest: 0, createAssignees: [], createAssigneeCursor: null, createAssigneesLoading: false, createDraft: null, createRetry: null, createGeneration: 0, createClaimsRequest: 0, createAssigneeRequest: 0, contextKey: null };
   let commandFocus=null,commandFocusReady=false,boardFocusPending=false,renderToken=null;
   const commandFlow=createInboxTaskWriteRecovery({state,client,currentContext,isCurrentContext,render,onDenied:handleTaskAccessDenial,onWriteDenied(){checklistMutations.reset();taskMutations.reset();state.mutationRetry=null;if(state.detail)state.detail.reopenDraft=null},getStorage:commandStorage,onFocus(phase){if(phase==='show'&&boardFocusPending){boardFocusPending=false;commandFocusReady=true;return}if(['show','begin','cancel'].includes(phase)){commandFocus?.cancel();commandFocus=globalThis.document?captureStaffHomeClaimFocus(document,{selector:phase==='cancel'?'[data-inbox-detail-title]':'[data-task-command-heading]'}):null}commandFocusReady=phase!=='begin'},async onResolved(marker){checklistMutations.reset();taskMutations.reset();state.mutationRetry=null;state.detail=null;state.page=null;state.error='';state.generation++;state.detailGeneration++;await load();if(state.capabilities.includes('tasks.read'))await openTask(marker.taskId)}});
   const creationRecovery=createInboxCreationRecovery({state,client,currentContext,isCurrentContext,getStorage:commandStorage,render,onDenied:handleTaskAccessDenial,onFocus(phase){if(phase==='begin'){commandFocus?.cancel();commandFocus=globalThis.document?captureStaffHomeClaimFocus(document,{selector:'[data-inbox-creation-heading]'}):null}commandFocusReady=phase==='finish'},async onResolved(proof){checklistMutations.reset();taskMutations.reset();state.mutationRetry=null;state.createOpen=false;state.createDraft=null;state.checklistDraft=null;state.detail=null;state.page=null;state.error='';state.generation++;state.detailGeneration++;await load();const taskId=proof.task?.id??proof.info.taskId;if(taskId&&state.capabilities.includes('tasks.read'))await openTask(taskId)}});
@@ -108,8 +110,8 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
   }
 
   function addSelect(form, name, labelText, options, value) {
-    const label = el('label', '', labelText); const select = el('select'); select.name = name; select.setAttribute('aria-label', labelText);
-    for (const [optionValue, text] of options) { const option = el('option', '', text); option.value = optionValue; option.selected = optionValue === value; select.append(option); }
+    const label = el('label', '', labelText); const select = el('select'); select.name = name; select.setAttribute('aria-label', inboxLabel(labelText));
+    for (const [optionValue, text] of options) { const option = (name==='assigneeMembershipId'&&optionValue?literal:el)('option', '', text); option.value = optionValue; option.selected = optionValue === value; select.append(option); }
     label.append(select); form.append(label); return select;
   }
 
@@ -122,7 +124,7 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
     const token=renderToken=Symbol('Inbox render'),own=collectionReader.identity(),current=()=>renderToken===token&&own()&&state.capabilities.includes('tasks.read');
     container.replaceChildren();
     
-    const root = el('section', 'staff-task-inbox'); root.setAttribute('aria-label', 'Bandeja autenticada de tareas');root.setAttribute('data-inbox-mode',state.layout);
+    const root = el('section', 'staff-task-inbox'); root.setAttribute('aria-label', inboxLabel('Bandeja autenticada de tareas'));root.setAttribute('data-inbox-mode',state.layout);
     root.append(el('p', 'staff-task-note', 'Bandeja vinculada a la agencia seleccionada. El servidor filtra por permisos y alcance de tarea y de su claim o cliente asociado; completar sigue sujeto a checklist requerido.'));
     if (state.notice) { const status = el('p', 'staff-task-status', state.notice); status.setAttribute('role', 'status'); root.append(status); }
     if (state.error) { const error = el('p', 'staff-task-error', state.error); error.setAttribute('role', 'alert'); root.append(error); }
@@ -146,8 +148,8 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
       state.layout=mode;state.layoutEpoch++;state.boardError='';render();
       if(own()){for(const[name,value]of draft){const field=container.querySelector('[name="'+name+'"]');if(field&&value!==undefined)field.value=value}focus.finish(own,container)}else focus.cancel();
     },refreshDisabled:state.loading||state.boardPreparing||state.detailReadBusy||mutationsBlocked(),onRefresh:()=>load()});
-    const filters = el('form', 'staff-task-filters'); filters.setAttribute('role', 'search'); filters.setAttribute('aria-label', 'Buscar y filtrar tareas');
-    const queryLabel = el('label', 'staff-task-query', 'Buscar tareas'); const query = el('input'); query.type = 'search'; query.name = 'q'; query.disabled=mutationsBlocked()||state.boardPreparing;query.maxLength = 100; query.value = state.query; query.setAttribute('aria-label', 'Buscar tareas'); queryLabel.append(query); filters.append(queryLabel);
+    const filters = el('form', 'staff-task-filters'); filters.setAttribute('role', 'search'); filters.setAttribute('aria-label', inboxLabel('Buscar y filtrar tareas'));
+    const queryLabel = el('label', 'staff-task-query', 'Buscar tareas'); const query = el('input'); query.type = 'search'; query.name = 'q'; query.disabled=mutationsBlocked()||state.boardPreparing;query.maxLength = 100; query.value = state.query; query.setAttribute('aria-label', inboxLabel('Buscar tareas')); queryLabel.append(query); filters.append(queryLabel);
     const status = addSelect(filters, 'status', 'Estado', TASK_STATES, state.status);
     const sort = addSelect(filters, 'sort', 'Ordenar por', [['updated_desc', 'Actualizadas recientemente'], ['title_asc', 'Título A–Z']], state.sort);
     status.disabled=sort.disabled=mutationsBlocked()||state.boardPreparing;const apply = el('button', 'btn primary', 'Aplicar filtros');apply.disabled=mutationsBlocked()||state.boardPreparing; apply.type = 'submit'; filters.append(apply);
@@ -165,12 +167,20 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
   }
 
   function renderTask(task,{board=false,current:originCurrent=()=>true}={}) {
-    const row = el('article', 'staff-task-item');
-    const summary = el('div'),recordTitle=el(board?'h4':'h3','',task.title);recordTitle.setAttribute('data-inbox-task-title','');recordTitle.setAttribute('data-portal-translate','off');summary.append(recordTitle, el('small', '', `${STATUS_LABELS[task.status]} · ${PRIORITY_LABELS[task.priority]}`));
-    const ownerLine=el('small');const owner=el('span','',taskReadAssigneeLabel(task,document.documentElement?.lang||'es'));owner.setAttribute('data-portal-translate','off');ownerLine.append(owner,el('span','',' · '),el('span','',task.dueAt?new Date(task.dueAt).toLocaleString():'Sin fecha límite')); const claim = el('div'); claim.append(el('p', '', task.clientId ? 'Tarea de cliente' : !task.claimId ? 'Tarea de agencia' : state.capabilities.includes('claims.read') ? `Claim ${task.claimId.slice(0, 8).toUpperCase()}` : 'Claim restringido'), ownerLine);
+    const row = el('article', 'staff-task-item');row.setAttribute('data-inbox-task-id',task.id);
+    const summary = el('div'),recordTitle=literal(board?'h4':'h3','',task.title);recordTitle.setAttribute('data-inbox-task-title','');recordTitle.setAttribute('data-portal-translate','off');summary.append(recordTitle, el('small', '', `${inboxLabel(STATUS_LABELS[task.status])} · ${inboxLabel(PRIORITY_LABELS[task.priority])}`));
+    const ownerLine=el('small');const owner=literal('span','',taskReadAssigneeLabel(task,document.documentElement?.lang||'es'));owner.setAttribute('data-portal-translate','off');ownerLine.append(owner,el('span','',' · '),el('span','',task.dueAt?new Date(task.dueAt).toLocaleString():'Sin fecha límite')); const claim = el('div'); claim.append(el('p', '', task.clientId ? 'Tarea de cliente' : !task.claimId ? 'Tarea de agencia' : state.capabilities.includes('claims.read') ? `Claim ${task.claimId.slice(0, 8).toUpperCase()}` : 'Claim restringido'), ownerLine);
     const due = el('div'); due.append(el('small', '', task.checklistRequired ? 'Checklist requerida' : 'Checklist opcional'), el('p', '', `Versión ${task.version}`));
-    if (task.claimId && state.capabilities.includes('claims.read')) { const claimAction=collectionReader.action({row:task,claim:true}),open = el('button', 'staff-task-claim-link', 'Abrir claim'); open.type = 'button'; open.disabled=mutationsBlocked()||state.boardPreparing; open.addEventListener('click', () => {if(originCurrent()&&!state.boardPreparing&&claimAction())onOpenClaim(task.claimId)}); due.append(open); }
-    const actions = el('div', 'staff-task-item-actions'); const detail = el('button', 'btn', 'Ver tarea'); detail.type = 'button';detail.disabled=mutationsBlocked()||state.boardPreparing; const current=detailReader.listAction(task),rowCurrent=collectionReader.action({row:task});detail.addEventListener('click', () => {if(originCurrent()&&!state.boardPreparing&&rowCurrent()&&current())void openTask(task.id)}); actions.append(detail);
+    if (task.claimId && state.capabilities.includes('claims.read')) { const claimAction=collectionReader.action({row:task,claim:true}),open = el('button', 'staff-task-claim-link', 'Abrir claim'); open.type = 'button'; open.disabled=mutationsBlocked()||state.boardPreparing; open.addEventListener('click', () => {if(originCurrent()&&!state.boardPreparing&&claimAction()){if(onOpenClaimTask)onOpenClaimTask(task.claimId,task.id,()=>originCurrent()&&claimAction());else onOpenClaim(task.claimId);}}); due.append(open); }
+    if(task.clientId&&onOpenClient&&state.capabilities.includes('clients.read')){
+      const available=collectionReader.action({row:task}),link=el('button','staff-task-client-link',document.documentElement?.lang==='en'?'Open client':'Abrir cliente');
+      link.type='button';link.disabled=mutationsBlocked()||state.boardPreparing;
+      link.addEventListener('click',()=>{if(originCurrent()&&!state.boardPreparing&&available())onOpenClient(task.clientId,task.id,()=>originCurrent()&&available());});due.append(link);
+    }
+    const actions = el('div', 'staff-task-item-actions'); const detail = el('button', 'btn', 'Ver tarea'); detail.type = 'button';detail.setAttribute('data-inbox-task-open',task.id);detail.disabled=mutationsBlocked()||state.boardPreparing; const current=detailReader.listAction(task),rowCurrent=collectionReader.action({row:task});detail.addEventListener('click', () => {if(originCurrent()&&!state.boardPreparing&&rowCurrent()&&current()){
+      const focus=typeof container?.querySelector==='function'?captureStaffHomeClaimFocus(document,{selector:'[data-inbox-detail-title]'}):null;
+      void openTask(task.id).finally(()=>focus?.finish(()=>mounted&&state.detail?.task?.id===task.id&&state.contextKey===currentContext(),container));
+    }}); actions.append(detail);
     row.append(summary, claim, due, actions); return row;
   }
 
@@ -178,7 +188,7 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
     const mutationBlocked = Boolean(state.mutation || state.mutationRetry || state.checklistReadBlocked || state.taskReadBlocked || state.detailReadBusy || state.createSaving||commandRecovery.writeBlocked());
     const canReadClaims = state.capabilities.includes('claims.read');
     const canReadClients = state.capabilities.includes('clients.read');
-    const form = el('form', 'staff-task-create'),optionsCurrent=createOptions.bind(form),createSelection=state.createClaimId,claimsCursor=state.createClaimsCursor,clientsCursor=state.createClientsCursor,assigneesCursor=state.createAssigneeCursor; form.setAttribute('aria-label', 'Crear tarea autenticada');
+    const form = el('form', 'staff-task-create'),optionsCurrent=createOptions.bind(form),createSelection=state.createClaimId,claimsCursor=state.createClaimsCursor,clientsCursor=state.createClientsCursor,assigneesCursor=state.createAssigneeCursor; form.setAttribute('aria-label', inboxLabel('Crear tarea autenticada'));
     form.append(el('h3', '', 'Nueva tarea de agencia, claim o cliente'));
     form.append(el('p', 'staff-task-note', 'Elige una tarea de agencia o vincúlala a un claim o cliente autorizado. La asociación se conserva después de crearla.'));
     if (canReadClaims) {
@@ -192,7 +202,7 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
       if (state.createClientError) { const error = el('p', 'staff-task-error', state.createClientError); error.setAttribute('role', 'alert'); form.append(error); const retry = el('button', 'btn', 'Reintentar clientes'); retry.type = 'button'; retry.disabled = mutationBlocked || state.createClientsLoading; retry.addEventListener('click',()=>{if(optionsCurrent())void createOptions.retry('clients')}); form.append(retry); }
     }
     if(state.createClaimsError){const error=el('p','staff-task-error',state.createClaimsError),retry=el('button','btn','Reintentar claims');error.setAttribute('role','alert');retry.type='button';retry.disabled=state.createLoading||mutationBlocked;retry.addEventListener('click',()=>{if(optionsCurrent())void createOptions.retry('claims')});form.append(error,retry)}
-    const claimLabel = el('label', '', 'Ámbito de la tarea'); const claimSelect = el('select'); claimSelect.name = 'claimId'; claimSelect.required = false; claimSelect.setAttribute('aria-label', 'Asociación de tarea');
+    const claimLabel = el('label', '', 'Ámbito de la tarea'); const claimSelect = el('select'); claimSelect.name = 'claimId'; claimSelect.required = false; claimSelect.setAttribute('aria-label', inboxLabel('Asociación de tarea'));
     if(state.createParentUnavailable){const review=el('option','','Revisa la asociación de la tarea');review.value='__review__';review.disabled=true;review.selected=true;claimSelect.append(review)}
     const claimPlaceholder = el('option', '', 'Tarea de agencia (sin claim)'); claimPlaceholder.value = ''; claimPlaceholder.selected = !state.createClaimId&&!state.createParentUnavailable; claimSelect.append(claimPlaceholder);
     for (const claim of canReadClaims ? state.createClaims : []) { const option = el('option', '', `Claim · ${claim.claimNumber} · ${claim.clientName} · ${claim.region}`); option.value = claim.id; option.selected = claim.id === state.createClaimId; claimSelect.append(option); }
@@ -201,7 +211,7 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
     if (canReadClaims && state.createClaimsCursor) { const moreClaims = el('button', 'btn', state.createLoading ? 'Cargando…' : 'Cargar más claims'); moreClaims.type = 'button'; moreClaims.disabled = mutationBlocked || state.createLoading; moreClaims.addEventListener('click', ()=>{if(optionsCurrent())void createOptions.page('claims',{append:true,cursor:claimsCursor})}); form.append(moreClaims); }
     if (canReadClients && state.createClientsCursor) { const more = el('button', 'btn', state.createClientsLoading ? 'Cargando clientes…' : 'Cargar más clientes'); more.type = 'button'; more.disabled = mutationBlocked || state.createClientsLoading; more.addEventListener('click', ()=>{if(optionsCurrent())void createOptions.page('clients',{append:true,cursor:clientsCursor})}); form.append(more); }
     const draft = state.createDraft || {};
-    appendTaskCreateFields({doc:document,form,fields:draft,assignees:state.createAssignees,loading:state.createAssigneesLoading,disabled:mutationBlocked,lang:'es',onAssigneeChange:value=>{if(optionsCurrent()&&state.createAssignees.some(row=>row.membershipId===value))state.createDraft={...(state.createDraft||{}),assigneeMembershipId:value}}});
+    appendTaskCreateFields({doc:document,form,fields:draft,assignees:state.createAssignees,loading:state.createAssigneesLoading,disabled:mutationBlocked,lang:document.documentElement?.lang||'es',onAssigneeChange:value=>{if(optionsCurrent()&&state.createAssignees.some(row=>row.membershipId===value))state.createDraft={...(state.createDraft||{}),assigneeMembershipId:value}}});
     if (state.createAssigneeError) { const error = el('p', 'staff-task-error', state.createAssigneeError); error.setAttribute('role', 'alert'); form.append(error); const retry = el('button', 'btn', 'Reintentar responsables'); retry.type = 'button'; retry.addEventListener('click', ()=>{if(optionsCurrent())void createOptions.retry('assignees')}); form.append(retry); }
     if (state.createAssigneeCursor) { const moreAssignees = el('button', 'btn', 'Cargar más responsables'); moreAssignees.type = 'button'; moreAssignees.disabled = state.createAssigneesLoading; moreAssignees.addEventListener('click', ()=>{if(optionsCurrent())void createOptions.page('assignees',{selection:createSelection,cursor:assigneesCursor,append:true})}); form.append(moreAssignees); }
     const submit = el('button', 'btn primary', state.createSaving ? 'Guardando…' : 'Crear tarea'); submit.type = 'submit'; submit.disabled = mutationBlocked || state.createParentUnavailable || state.createSaving || !state.capabilities.includes('tasks.write') || (Boolean(state.createClaimId) && !(state.createClaimId.startsWith('client:') ? canReadClients : canReadClaims)) || state.createAssigneesLoading || !state.createAssignees.length; form.append(submit);
@@ -232,13 +242,13 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
     const mutationBlocked = Boolean(state.mutation || state.mutationRetry || state.checklistReadBlocked || state.taskReadBlocked ||state.detailReadBusy||state.detail?.readBlocked|| state.detail?.checklist?.loading||commandRecovery.writeBlocked());
     const detailAction=readAction;
     const panel = el('section', 'staff-task-detail'); panel.setAttribute('aria-labelledby', 'staff-task-detail-title');
-    const header = el('div', 'staff-task-detail-head'); const recordTitle=el('h3','',state.detail.task?.title||'Detalle de tarea');recordTitle.id='staff-task-detail-title';recordTitle.tabIndex=-1;recordTitle.setAttribute('data-inbox-detail-title','');if(state.detail.task)recordTitle.setAttribute('data-portal-translate','off');header.append(recordTitle);
-    const close = el('button', 'btn', 'Cerrar'); close.type = 'button';close.disabled=mutationsBlocked(); close.addEventListener('click', () => {if(readAction())detailReader.close(renderedDetail)}); header.append(close); panel.append(header);
+    const header = el('div', 'staff-task-detail-head'); const recordTitle=literal('h3','',state.detail.task?.title||inboxLabel('Detalle de tarea'));recordTitle.id='staff-task-detail-title';recordTitle.tabIndex=-1;recordTitle.setAttribute('data-inbox-detail-title','');if(state.detail.task)recordTitle.setAttribute('data-portal-translate','off');header.append(recordTitle);
+    const close = el('button', 'btn', 'Cerrar'); close.type = 'button';close.disabled=mutationsBlocked(); close.addEventListener('click', () => {if(readAction()){detailReader.close(renderedDetail);container?.querySelector?.('[data-inbox-task-open="'+readTaskId+'"]')?.focus();}}); header.append(close); panel.append(header);
     if (state.detail.loading) { panel.append(el('p', 'staff-task-status', 'Cargando detalle y checklist…')); return panel; }
     if (state.detail.error) { panel.append(el('p', 'staff-task-error', state.detail.error)); const retry = el('button', 'btn', 'Reintentar'); retry.type = 'button'; retry.addEventListener('click', () => {if(readAction())void openTask(readTaskId)}); panel.append(retry); return panel; }
     const task = state.detail.task; if (!task) return panel;const taskAction=taskMutations.action(task,'status'),reopenAction=taskMutations.action(task,'reopen'); const terminal = ['done', 'cancelled'].includes(task.status);
     const meta = el('div', 'staff-task-detail-meta');
-    for (const [label, value] of [['Estado', STATUS_LABELS[task.status]], ['Prioridad', PRIORITY_LABELS[task.priority]], ['Asociación de tarea', task.clientId ? 'Tarea de cliente' : !task.claimId ? 'Tarea de agencia' : state.capabilities.includes('claims.read') ? task.claimId.slice(0, 8).toUpperCase() : 'Claim restringido'], ['Responsable', taskReadAssigneeLabel(task,document.documentElement?.lang||'es')]]) { const item = el('p'); const valueNode=el('span','',value);if(label==='Responsable')valueNode.setAttribute('data-portal-translate','off');item.append(el('strong', '', `${label}: `),valueNode);meta.append(item); }
+    for (const [label, value] of [['Estado', STATUS_LABELS[task.status]], ['Prioridad', PRIORITY_LABELS[task.priority]], ['Asociación de tarea', task.clientId ? 'Tarea de cliente' : !task.claimId ? 'Tarea de agencia' : state.capabilities.includes('claims.read') ? task.claimId.slice(0, 8).toUpperCase() : 'Claim restringido'], ['Responsable', taskReadAssigneeLabel(task,document.documentElement?.lang||'es')]]) { const item = el('p'); const valueNode=(label==='Responsable'?literal:el)('span','',value);if(label==='Responsable')valueNode.setAttribute('data-portal-translate','off');item.append(el('strong', '', `${label}: `),valueNode);meta.append(item); }
     panel.append(meta);
     if (state.capabilities.includes('tasks.write') && !['done', 'cancelled'].includes(task.status)) panel.append(renderEditForm(task));
     const checklist = state.detail.checklist || { items: [], archived: false };
@@ -265,7 +275,7 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
       for (const item of checklist.items) {
         const itemAction=checklistMutations.action(item);const row = el('div', 'staff-task-check-item'); const label = el('label'); const checkbox = el('input'); checkbox.type = 'checkbox'; checkbox.checked = item.isCompleted; checkbox.disabled = terminal || checklist.archived || !state.capabilities.includes('tasks.write') || mutationBlocked;
         checkbox.setAttribute('aria-label', `${item.isCompleted ? 'Desmarcar' : 'Completar'}: ${item.title}`); checkbox.addEventListener('change', () => void updateChecklist(item, { isCompleted: checkbox.checked },itemAction));
-        label.append(checkbox, document.createTextNode(`${item.title}${item.isRequired ? ' · Requerido' : ''}`)); row.append(label);
+        label.append(checkbox, document.createTextNode(`${item.title}${item.isRequired ? ' · '+inboxLabel('Requerido') : ''}`)); row.append(label);
         if (state.capabilities.includes('tasks.write')) {
           const archive = el('button', 'btn', item.status === 'archived' ? 'Restaurar paso' : 'Archivar paso'); archive.type = 'button'; archive.disabled = terminal || mutationBlocked;
           archive.addEventListener('click', () => void updateChecklist(item, { status: item.status === 'archived' ? 'active' : 'archived' },itemAction)); row.append(archive);
@@ -283,10 +293,10 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
 
   function renderReopenForm(task) {
     const blocked = Boolean(state.boardPreparing || state.mutation || state.mutationRetry || state.checklistReadBlocked || state.taskReadBlocked||state.detailReadBusy||state.detail?.readBlocked||commandRecovery.writeBlocked()); const draft = state.detail.reopenDraft;
-    const form = el('form', 'staff-task-reopen'); form.setAttribute('aria-label', 'Reabrir tarea completada'); form.append(el('h4', '', 'Reabrir tarea'));
+    const form = el('form', 'staff-task-reopen'); form.setAttribute('aria-label', inboxLabel('Reabrir tarea completada')); form.append(el('h4', '', 'Reabrir tarea'));
     const label = el('label', '', 'Motivo de reapertura'); const reason = el('textarea'); reason.name = 'reason'; reason.required = true; reason.maxLength = 500; reason.value = draft.reason; reason.disabled = blocked; label.append(reason); form.append(label);
     form.append(el('p', 'staff-task-note', 'El historial registra la reapertura; el motivo no se conserva.'));
-    const confirmationLabel = el('label', 'staff-task-checklist-option'); const confirmation = el('input'); confirmation.type = 'checkbox'; confirmation.name = 'confirmReopen'; confirmation.required = true; confirmation.checked = draft.confirmed; confirmation.disabled = blocked; confirmationLabel.append(confirmation, document.createTextNode('Confirmo que la tarea debe volver a estar abierta.')); form.append(confirmationLabel);
+    const confirmationLabel = el('label', 'staff-task-checklist-option'); const confirmation = el('input'); confirmation.type = 'checkbox'; confirmation.name = 'confirmReopen'; confirmation.required = true; confirmation.checked = draft.confirmed; confirmation.disabled = blocked; confirmationLabel.append(confirmation, document.createTextNode(inboxLabel('Confirmo que la tarea debe volver a estar abierta.'))); form.append(confirmationLabel);
     const reopenCurrent=taskMutations.bind(form,'reopen',task);form.addEventListener('input', () => {if(!reopenCurrent())return; reason.setCustomValidity(''); draft.reason = reason.value; draft.confirmed = confirmation.checked; });
     const submit = el('button', 'btn primary', state.mutation ? 'Guardando…' : 'Confirmar reapertura'); submit.type = 'submit'; submit.disabled = blocked; form.append(submit);
     const cancel = el('button', 'btn', 'Cancelar reapertura'); cancel.type = 'button'; cancel.disabled = blocked; cancel.addEventListener('click', () => { if (!blocked && reopenCurrent() && state.detail?.taskId === task.id) taskMutations.cancelReopen(form); }); form.append(cancel);
@@ -362,6 +372,7 @@ export function createStaffTaskInbox({ client, onAuthError = () => {}, onOpenCla
 
   return Object.freeze({
     mount,
+    navigation(){return {layout:state.layout,query:state.query,status:state.status,sort:state.sort};},
     refresh() { return load(); },
     dispose() { retireTaskActivity();activityLanguageObserver?.disconnect();activityLanguageObserver=null;boardMoves.reset();boardFocusPending=false;commandRecovery.reset();commandFocus?.cancel();commandFocus=null;initialTaskId=null;initialTaskFocus?.cancel();initialTaskFocus=null;checklistMutations.reset();taskMutations.reset();detailReader.reset();collectionReader.reset();createOptions.reset();state.generation++; state.detailGeneration++; state.createGeneration++; state.capabilities = []; state.page = null; state.detail = null; state.mutationRetry = null; state.mutation = false; state.createClients = []; state.createClaims = []; state.createAssignees = []; container?.replaceChildren(); container = null; mounted = false; },
   });

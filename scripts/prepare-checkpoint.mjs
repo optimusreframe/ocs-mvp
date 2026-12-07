@@ -1,21 +1,75 @@
-import {readdir,readFile,writeFile,mkdir,copyFile,lstat,chmod,access} from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { access, chmod, lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
-const root=process.cwd(),destination=path.resolve(root,'.checkpoint-publish/2026-11-23'),policy=JSON.parse(await readFile('scripts/documentation-policy.json','utf8'));
-const selected=new Set(['.gitignore','.env.example','index.html','package.json','package-lock.json','vite.config.js',...policy.allowedMarkdown]);
-async function collect(dir){for(const item of await readdir(dir,{withFileTypes:true})){if(item.name==='node_modules'||item.name==='.DS_Store'||item.name.startsWith('.env'))continue;const file=path.join(dir,item.name);if(item.isDirectory())await collect(file);else if(item.isFile()&&!/\.(?:md|log|tmp|pem|key|p12|pfx|zip)$/i.test(file))selected.add(file);else if(item.isSymbolicLink())throw Error('Source symlink requires review: '+file);}}
-for(const dir of ['src','server','packages','scripts','.github'])await collect(dir);
-for(const f of ['tasks/contracts/ocs-core-api-draft.yaml','tasks/generate-authorization-matrix.mjs','tasks/security/build-audit-inventory.mjs','tasks/acceptance/ac14-route-inventory.mjs','tasks/acceptance/ac-crosswalk-t830.js','tasks/local-release-gates/generate-gate-matrix.mjs'])selected.add(f);
-for(const file of ['docs/checkpoints/2026-11-23/VALIDACION.json'])selected.add(file);
-await mkdir(path.join(root,'tasks/checkpoints/2026-11-23'),{recursive:true});
-for(const file of policy.allowedMarkdown){const source=await readFile(file,'utf8');for(const match of source.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)){const target=match[1];if(/^(?:https?:|mailto:|#)/.test(target))continue;const relative=decodeURIComponent(target.split('#',1)[0].replace(/^<|>$/g,''));if(!relative)continue;const resolved=path.resolve(path.dirname(file),relative);if(resolved!==root&&!resolved.startsWith(root+path.sep))throw Error('Documentation link leaves workspace: '+file);try{await access(resolved);}catch{throw Error('Missing documentation link in '+file+': '+relative);}}}
-await mkdir(destination,{recursive:true});const files=[];
-for(const file of [...selected].sort()){
- if(path.isAbsolute(file)||file.split(path.sep).includes('..'))throw Error('Unsafe checkpoint path.');
- const stat=await lstat(file);if(!stat.isFile()||stat.isSymbolicLink())throw Error('Expected reviewed regular source: '+file);
- const bytes=await readFile(file);const out=path.join(destination,file);await mkdir(path.dirname(out),{recursive:true});await copyFile(file,out);await chmod(out,stat.mode&0o777);files.push({path:file,bytes:bytes.length,mode:(stat.mode&0o111)?'100755':'100644',sha256:createHash('sha256').update(bytes).digest('hex')});
+
+const root = process.cwd();
+const policy = JSON.parse(await readFile('scripts/documentation-policy.json', 'utf8'));
+const selected = new Set([
+  '.gitignore', '.env.example', 'index.html', 'staff.html', 'package.json', 'package-lock.json',
+  'vite.config.js', ...policy.allowedMarkdown, 'docs/checkpoints/2026-11-23/VALIDACION.json',
+  'tasks/contracts/ocs-core-api-draft.yaml', 'tasks/generate-authorization-matrix.mjs',
+  'tasks/security/build-audit-inventory.mjs', 'tasks/acceptance/ac14-route-inventory.mjs',
+  'tasks/acceptance/ac-crosswalk-t830.js', 'tasks/local-release-gates/generate-gate-matrix.mjs',
+]);
+
+// Git supplies tracked files and visible additions, including files in a fresh clone.
+const sources = execFileSync('git', ['ls-files', '-coz', '--exclude-standard', '--',
+  'src', 'server', 'packages', 'scripts', '.github'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+const sourceTypes = new Set(['.js', '.mjs', '.sql', '.css', '.html', '.json', '.yaml', '.yml']);
+const needsReview = [];
+for (const file of sources.split('\0').filter(Boolean)) {
+  const stat = await lstat(file).catch(error => {
+    if (error.code === 'ENOENT') return null; // A tracked deletion in the worktree.
+    throw error;
+  });
+  if (!stat) continue;
+  if (stat.isSymbolicLink()) throw Error('Source symlink requires review: ' + file);
+  if (selected.has(file)) continue;
+  if (stat.isFile() && sourceTypes.has(path.extname(file)) &&
+      !file.split('/').some(part => part === 'node_modules' || part.startsWith('.env'))) {
+    selected.add(file);
+  } else {
+    needsReview.push(file);
+  }
 }
-await writeFile(path.join(destination,'.ocs-checkpoint-candidate'),'Audited source candidate; no remote mutation authorized by this marker.\n');
-const manifest={checkpoint:'2026-11-23',repository:'optimusreframe/ocs-mvp',publication:'pending exclusion review',files:files.length,bytes:files.reduce((n,f)=>n+f.bytes,0),entries:files,dependenciesRecreatedBy:'npm ci',noRemoteWrites:true};
-await writeFile('tasks/checkpoints/2026-11-23/candidate-manifest.json',JSON.stringify(manifest,null,2)+'\n');
-console.log(JSON.stringify({destination,files:manifest.files,bytes:manifest.bytes,noRemoteWrites:true}));
+
+for (const file of policy.allowedMarkdown) {
+  const source = await readFile(file, 'utf8');
+  for (const match of source.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+    const target = match[1];
+    if (/^(?:https?:|mailto:|#)/.test(target)) continue;
+    const relative = decodeURIComponent(target.split('#', 1)[0].replace(/^<|>$/g, ''));
+    if (!relative) continue;
+    const resolved = path.resolve(path.dirname(file), relative);
+    if (!resolved.startsWith(root + path.sep) && resolved !== root) throw Error('Link leaves workspace: ' + file);
+    await access(resolved);
+  }
+}
+
+const parent = path.join(root, '.checkpoint-publish');
+await mkdir(parent, { recursive: true });
+const run = await mkdtemp(path.join(parent, new Date().toISOString().slice(0, 10) + '-'));
+const destination = path.join(run, 'source');
+const entries = [];
+for (const file of [...selected].sort()) {
+  if (path.isAbsolute(file) || file.split('/').includes('..')) throw Error('Unsafe checkpoint path.');
+  const stat = await lstat(file);
+  if (!stat.isFile()) throw Error('Expected reviewed regular source: ' + file);
+  const bytes = await readFile(file);
+  const output = path.join(destination, file);
+  await mkdir(path.dirname(output), { recursive: true });
+  await writeFile(output, bytes, { flag: 'wx' });
+  await chmod(output, stat.mode & 0o777);
+  entries.push({ path: file, bytes: bytes.length, mode: stat.mode & 0o111 ? '100755' : '100644',
+    sha256: createHash('sha256').update(bytes).digest('hex') });
+}
+
+// Write completion evidence outside the source tree, only after every file is present.
+const manifest = { checkpoint: path.basename(run), repository: 'optimusreframe/ocs-mvp',
+  publication: 'pending exclusion review', files: entries.length,
+  bytes: entries.reduce((sum, entry) => sum + entry.bytes, 0), entries, needsReview,
+  dependenciesRecreatedBy: 'npm ci', noRemoteWrites: true };
+const evidence = path.join(run, 'candidate-manifest.json');
+await writeFile(evidence, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
+console.log(JSON.stringify({ destination, evidence, files: entries.length, needsReview, noRemoteWrites: true }));

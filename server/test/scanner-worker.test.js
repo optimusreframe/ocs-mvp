@@ -13,6 +13,15 @@ const admin = new Pool({ connectionString: assertOcsTestDatabaseUrl(localAdminDa
 const webApp = new Pool({ connectionString: assertOcsTestDatabaseUrl(localAppDatabaseUrl(),'ocs_app').href, max: 1, application_name: 'ocs-scanner-web-role-test' });
 const scanner = new Pool({ connectionString: assertOcsTestDatabaseUrl(localScannerDatabaseUrl(),'ocs_scanner').href, max: 3, application_name: 'ocs-scanner-worker-test' });
 const insertedIds = [];
+const insertedIdentities = [];
+const fixtureAgencies = [agencyA, agencyB];
+let initialIdentities;
+
+async function readFixtureIdentities() {
+  const {rows} = await admin.query(`SELECT agency_id, db_role, worker_actor_id, status
+    FROM document_scan_worker_identities WHERE agency_id=ANY($1::uuid[]) ORDER BY agency_id, db_role`, [fixtureAgencies]);
+  return rows;
+}
 
 before(async () => {
   const role = (await scanner.query(`SELECT current_user, session_user, current_setting('role',true) AS configured_role,
@@ -25,19 +34,26 @@ before(async () => {
       has_function_privilege(current_user,'public.app_finish_document_scan(uuid,uuid,uuid,text,text,text)'::regprocedure,'EXECUTE') AS direct_finish,
       has_function_privilege(current_user,'public.app_finish_document_scan_fenced(uuid,uuid,uuid,text,text,text)'::regprocedure,'EXECUTE') AS fenced_finish`)).rows[0];
   assert.deepEqual(transitions,{direct_finish:false,fenced_finish:true},'the scanner role can finish only through the wall-clock fenced transition');
-  await admin.query(`INSERT INTO document_scan_worker_identities(agency_id,db_role,worker_actor_id)
-    VALUES($1,$3,$4),($2,$3,$4) ON CONFLICT(agency_id,db_role) DO NOTHING`, [agencyA, agencyB, role.session_user, SCANNER_ACTOR_ID]);
+  initialIdentities = await readFixtureIdentities();
+  const {rows} = await admin.query(`INSERT INTO document_scan_worker_identities(agency_id,db_role,worker_actor_id)
+    VALUES($1,$3,$4),($2,$3,$4) ON CONFLICT(agency_id,db_role) DO NOTHING RETURNING agency_id,db_role`, [agencyA, agencyB, role.session_user, SCANNER_ACTOR_ID]);
+  insertedIdentities.push(...rows);
 });
 
 after(async () => {
-  if (insertedIds.length) {
-    await admin.query('DELETE FROM audit_events WHERE object_id=ANY($1::uuid[])', [insertedIds]);
-    await admin.query('DELETE FROM documents WHERE id=ANY($1::uuid[])', [insertedIds]);
+  try {
+    if (insertedIds.length) {
+      await admin.query('DELETE FROM audit_events WHERE object_id=ANY($1::uuid[])', [insertedIds]);
+      await admin.query('DELETE FROM documents WHERE id=ANY($1::uuid[])', [insertedIds]);
+    }
+    for (const identity of insertedIdentities) {
+      await admin.query('DELETE FROM document_scan_worker_identities WHERE agency_id=$1 AND db_role=$2 AND worker_actor_id=$3',
+        [identity.agency_id, identity.db_role, SCANNER_ACTOR_ID]);
+    }
+    if (initialIdentities) assert.deepEqual(await readFixtureIdentities(), initialIdentities);
+  } finally {
+    await Promise.all([scanner.end(), webApp.end(), admin.end()]);
   }
-  await admin.query('DELETE FROM document_scan_worker_identities WHERE agency_id=ANY($1::uuid[])', [[agencyA, agencyB]]);
-  await scanner.end();
-  await webApp.end();
-  await admin.end();
 });
 
 async function addPendingDocument(agencyId, claimId) {

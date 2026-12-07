@@ -11,10 +11,10 @@ const welcome = () => ({ welcome: { subject: 'Synthetic welcome', content: 'Synt
 const appointment = () => ({ id: other, claimId, title: 'Synthetic inspection', eventType: 'appointment', startsAt: now, endsAt: '2026-11-19T13:00:00.000000Z', location: 'Synthetic address', status: 'scheduled', version: 1, createdAt: now, updatedAt: now });
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
-function harness({ flags = {}, handler, changes = () => {}, allowOther = false } = {}) {
+function harness({ flags = {}, handler, changes = () => {}, allowOther = false,verify=async()=>true } = {}) {
   const calls = []; let token = 1; let keyCount = 0; let denied = 0;
   const scope = id => Object.freeze({ claimId: id, agencyId: other, sessionGeneration: 1, requestToken: token, visibility: { ...visibility, ...flags } });
-  const reader = { captureClaimScope: id => id === claimId || allowOther && id === other ? scope(id) : null, claimScopeIsCurrent: expected => expected?.requestToken === token };
+  const reader = {verifyClaimScope:verify, captureClaimScope: id => id === claimId || allowOther && id === other ? scope(id) : null, claimScopeIsCurrent: expected => expected?.requestToken === token };
   const workspace = createPortalPublicClaimWorkspace({ reader, origin: 'https://ocs.example.invalid', createKey: () => `test-${++keyCount}`, onChange: changes, onDenied: () => { denied += 1; }, fetchImpl: async (url, init) => {
     calls.push({ url, init }); if (handler) { const result = await handler(url, init, calls.length); if (result !== undefined) return result; }
     if (url.includes('/welcome?')) return json(welcome());
@@ -72,8 +72,8 @@ test('one section failure is not an empty result or a failure of other sections;
   fail = false; await workspace.load('appointments'); assert.equal(workspace.snapshot.appointments.status, 'ready');
 });
 test('language race discards late Welcome response and retains in-memory draft', async () => {
-  const late = deferred(); const { workspace } = harness({ handler: url => url.endsWith('language=es') ? late.promise : undefined });
-  const opening = workspace.open(claimId, 'es'); workspace.updateDraft(input); await workspace.language('en'); late.resolve(json({ ...welcome(), welcome: null })); await opening;
+  const late = deferred(),started=deferred(); const { workspace } = harness({ handler: url => {if(url.endsWith('language=es')){started.resolve();return late.promise;}} });
+  const opening = workspace.open(claimId, 'es'); await started.promise;workspace.updateDraft(input); await workspace.language('en'); late.resolve(json({ ...welcome(), welcome: null })); await opening;
   assert.equal(workspace.snapshot.welcome.data.welcome.subject, 'Synthetic welcome'); assert.deepEqual(workspace.snapshot.draft, input);
 });
 test('created request uses idempotency key and reloads server list, never inserts a fabricated row', async () => {
@@ -99,8 +99,8 @@ test('certain validation rejection allows correction; invalid201 stays uncertain
   await workspace.open(claimId); await workspace.submit(input); assert.equal(workspace.snapshot.submission.status, 'rejected'); invalid = true; await workspace.submit(input); assert.equal(workspace.snapshot.submission.status, 'uncertain');
 });
 test('draft survives independently completed section reads without causing a render per keystroke', async () => {
-  const late = deferred(); let renders = 0; const { workspace } = harness({ changes: () => { renders += 1; }, handler: url => url.includes('/appointments') ? late.promise : undefined });
-  const pending = workspace.open(claimId); const before = renders; workspace.updateDraft(input); assert.equal(renders, before);
+  const late = deferred(),started=deferred(); let renders = 0; const { workspace } = harness({ changes: () => { renders += 1; }, handler: url => {if(url.includes('/appointments')){started.resolve();return late.promise;}} });
+  const pending = workspace.open(claimId); await started.promise;const before = renders; workspace.updateDraft(input); assert.equal(renders, before);
   late.resolve(json({ items: [], nextCursor: null, externalServices: false })); await pending; assert.deepEqual(workspace.snapshot.draft, input);
 });
 
@@ -108,4 +108,72 @@ test('opening another loaded claim discards late Welcome from the previous claim
   const late = deferred(); const { workspace } = harness({ allowOther: true, flags: { requests: false, appointments: false }, handler: url => url.includes(`/${claimId}/welcome`) ? late.promise : json({ ...welcome(), welcome: { ...welcome().welcome, subject: 'Claim B' } }) });
   const first = workspace.open(claimId); await workspace.open(other); late.resolve(json(welcome())); await first;
   assert.equal(workspace.snapshot.claimId, other); assert.equal(workspace.snapshot.welcome.data.welcome.subject, 'Claim B');
+});
+test('a private 200 received before unlink cannot populate the workspace and other authorized claims remain available',async()=>{
+ const started=deferred(),late=deferred();let access=true;
+ const h=harness({allowOther:true,verify:async s=>{if(s.claimId===claimId&&!access)throw Object.assign(Error(),{status:404,claimScopeUnverified:true});return true;},
+  handler:url=>{if(url.includes('/'+claimId+'/welcome')){started.resolve();return late.promise;}if(url.includes('/'+other+'/'))return json({welcome:null,externalServices:false});},
+  flags:{progress:true,requests:false,appointments:false}});
+ const opening=h.workspace.open(claimId);await started.promise;access=false;late.resolve(json(welcome()));await opening;
+ assert.equal(h.denied(),1);assert.equal(h.workspace.snapshot.claimId,null);assert.equal(h.workspace.snapshot.welcome.data,undefined);
+ await h.workspace.open(other);assert.equal(h.workspace.snapshot.claimId,other);
+});
+test('a fresh authority denial before request submission discards draft and prevents even the first POST',async()=>{
+ let access=true;const h=harness({verify:async()=>{if(!access)throw Object.assign(Error(),{status:404,claimScopeUnverified:true});return true;}});
+ await h.workspace.open(claimId);h.workspace.updateDraft(input);access=false;await h.workspace.submit(input);
+ assert.equal(h.workspace.snapshot.claimId,null);assert.equal(h.workspace.snapshot.draft.body,'');assert.ok(!h.calls.some(call=>call.init.method==='POST'));
+});
+
+for (const status of [503, undefined]) test('validated 201 and temporary scope failure recover by authorized reads only '+status, async () => {
+  let fail = false;
+  const h = harness({ allowOther: true, verify: async () => {
+    if (fail) throw Object.assign(Error(), { status, claimScopeUnverified: true });
+    return true;
+  }, handler: (_url, init) => { if (init.method === 'POST') fail = true; } });
+  const w = h.workspace;
+  await w.open(claimId); await w.submit(input);
+  assert.equal(w.snapshot.claimId, null); assert.equal(w.snapshot.draft.body, '');
+  assert.equal(w.snapshot.requests.data, undefined);
+  w.reset(); fail = false; await w.open(other);
+  assert.equal(w.snapshot.submission.status, 'idle');
+  await w.open(claimId);
+  assert.deepEqual(w.snapshot.submission, { status: 'sent', recovered: true });
+  assert.equal(w.snapshot.requests.status, 'ready');
+  await assert.rejects(w.retrySubmission()); await assert.rejects(w.submit(input));
+  assert.equal(h.calls.filter(call => call.init.method === 'POST').length, 1);
+  assert.equal(h.keyCount(), 1);
+  w.startAnotherRequest(); assert.equal(w.snapshot.submission.status, 'idle');
+});
+
+test('uncertain transport retains its original key and canonical body after a temporary proof failure', async () => {
+  let status = 0, count = 0;
+  const h = harness({ verify: async () => {
+    if (status) throw Object.assign(Error(), { status, claimScopeUnverified: true });
+    return true;
+  }, handler: (_url, init) => { if (init.method === 'POST' && ++count === 1) throw Error(); } });
+  const w = h.workspace;
+  await w.open(claimId); await w.submit(input);
+  status = 503; await w.retrySubmission(); w.reset();
+  assert.equal(w.snapshot.draft.body, '');
+  status = 0; await w.open(claimId);
+  assert.equal(w.snapshot.submission.status, 'uncertain'); assert.equal(w.snapshot.draft.body, '');
+  await assert.rejects(w.submit(input)); await w.retrySubmission();
+  const posts = h.calls.filter(call => call.init.method === 'POST');
+  assert.equal(posts.length, 2); assert.deepEqual(posts[0].init.headers, posts[1].init.headers);
+  assert.equal(posts[0].init.body, posts[1].init.body); assert.equal(w.snapshot.submission.status, 'sent');
+});
+
+test('definitive 404 following temporary scope failure retires the recovery record', async () => {
+  let status = 0;
+  const h = harness({ verify: async () => {
+    if (status) throw Object.assign(Error(), { status, claimScopeUnverified: true });
+    return true;
+  }, handler: (_url, init) => { if (init.method === 'POST') status = 503; } });
+  const w = h.workspace;
+  await w.open(claimId); await w.submit(input);
+  status = 404; await w.open(claimId);
+  assert.equal(w.snapshot.claimId, null); await assert.rejects(w.retrySubmission());
+  status = 0; await w.open(claimId);
+  assert.equal(w.snapshot.submission.status, 'idle');
+  assert.equal(h.calls.filter(call => call.init.method === 'POST').length, 1);
 });

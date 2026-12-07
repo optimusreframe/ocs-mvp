@@ -67,6 +67,8 @@ const reviewedRoutes = {
   "GET /v1/agency/documents/:documentId/retention-reviews/:requestId": {testFile:'server/test/document-family-review-http.test.js',testName:'Admin HTTP evidence/review workflow has safe metadata, independent planning decision, bounded lists and six minimized audit types',disposition:'T2217 synthetic HTTP/PG: active Admin, safe bounded projections, independent observation review, empty audits and stable identities; no browser, storage effects, staging or production evidence.'},
   "POST /v1/agency/documents/:documentId/retention-reviews/:requestId/decisions": {testFile:'server/test/document-family-review-http.test.js',testName:'Admin HTTP evidence/review workflow has safe metadata, independent planning decision, bounded lists and six minimized audit types',disposition:'T2217 synthetic HTTP/PG: active Admin, safe bounded projections, independent observation review, empty audits and stable identities; no browser, storage effects, staging or production evidence.'},
   "GET /v1/claims/:claimId/documents/:documentId/versions/:artifactId/content":{"testFile":"server/test/document-version-content-http.test.js","testName":"Historical content returns clean A while current B is quarantined, by exact artifact and snapshot headers","disposition":"T2208 reviewed exact artifact delivery: own terminal AV/private integrity, current parent and snapshot authority; companions test tenant/role/Mortgage/classification, unavailable/rejected, lifecycle, no fallback, audit rollback and actual PostgreSQL lock races. Synthetic HTTP/PG/FS only; no browser, staging or production inference."},
+  "GET /v1/claims/:claimId/documents/:documentId/content-upload-intent":{"testFile": "server/test/claim-document-content-upload-intent-http.test.js", "testName": "first upload receipt after a lost HTTP 201 and purged snapshot identifies the exact original after replacement", "disposition": "Current document and historical artifact permissions, same claim, agency, actor and membership as the first upload. Local HTTP and PostgreSQL verification."},
+  "POST /v1/claims/:claimId/documents/:documentId/content-upload-intent/cancel":{"testFile": "server/test/claim-document-content-upload-intent-http.test.js", "testName": "a reviewed future fence blocks the late original POST while leaving a fresh nonce free to upload", "disposition": "Current document read and write permissions, the original membership and nonce lock; a prior admitted upload retains its original artifact. Local HTTP and PostgreSQL verification."},
   "GET /v1/claims/:claimId/documents/:documentId/version-creation-intent":{"testFile": "server/test/document-version-intent-http.test.js", "testName": "Committed version intent resolves its exact historical artifact after snapshot purge and later versions without writes", "disposition": "T2205 manual mapping: exact durable artifact, current parent/snapshot authority, GET without business effects, opaque IDs only; companion tests exercise revoked writes, hidden snapshots and foreign/deleted parents. No browser/staging/production inference."},
   "POST /v1/claims/:claimId/documents/:documentId/version-creation-intent/cancel":{"testFile": "server/test/document-version-intent-http.test.js", "testName": "Unknown version intent is read-only and a durable future fence blocks late byte submission", "disposition": "T2205 manual mapping: same writer nonce lock, future-only barrier, current read/write scope, exact committed receipt wins; companion PostgreSQL races prove both orders, no late bytes and empty audit. No external action or product acceptance inferred."},
 
@@ -559,6 +561,59 @@ const reviewedRoutes = {
     testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
     disposition: 'foreign document metadata edits under an inaccessible claim match unknown document IDs; source bytes/metadata remain unchanged',
   },
+  'GET /v1/import-center/claimwizard-export-absences': {
+    testFile:'server/test/claimwizard-export-end-worker.test.js',
+    testName:'worker commits the terminal receipt and cursor together and a fresh reader recovers both generations',
+    disposition:'Foreign and unavailable generations return the same conflict; a continuation requires the current membership, agency and verified generation pair.',
+  },
+  'POST /v1/import-center/provider-sync-proposals/:proposalId/conversion-intent/cancel': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'cancelling a foreign conversion intent returns the same inaccessible-resource response as an unknown proposal',
+  },
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown omitted ordinals produce equivalent hidden-resource responses under the same authority',
+  },
+  'PUT /v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown omitted ordinals produce equivalent hidden-resource responses under the same authority',
+  },
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction/target-status': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'reading the verified destination status for a foreign and a missing origin yields equivalent hidden-resource responses',
+  },
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown exception corrections under the same authority have equivalent hidden-resource responses',
+  },
+  'PUT /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown exception corrections under the same authority have equivalent hidden-resource responses',
+  },
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/exceptions': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown proposals return equivalent hidden-resource responses for exception history and admission',
+  },
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown proposals return equivalent hidden-resource responses for exception history and admission',
+  },
+  'PUT /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown proposals return equivalent hidden-resource responses for exception history and admission',
+  },
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/reconciliation': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'foreign and unknown proposal selections yield the same resource denial for the requested batch',
+  },
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/conversion-intent': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'the reviewed conversion boundary matches foreign and missing proposal responses and preserves agency batch counts',
+  },
+  'POST /v1/import-center/provider-sync-proposals/:proposalId/convert-reviewed': {
+    testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
+    disposition: 'the reviewed conversion boundary matches foreign and missing proposal responses and preserves agency batch counts',
+  },
   'POST /v1/import-center/provider-sync-proposals/:proposalId/preview': {
     testName: 'inaccessible client and claim IDs have the same observable 404 shape as unknown IDs',
     disposition: 'foreign and unknown provider proposal previews return the same inaccessible-resource response',
@@ -937,6 +992,18 @@ const directTestLinkedReviews = new Set([
   'PATCH /v1/clients/:clientId/custom-fields',
   'GET /v1/claims/:claimId/custom-fields',
   'PATCH /v1/claims/:claimId/custom-fields',
+  'POST /v1/import-center/provider-sync-proposals/:proposalId/conversion-intent/cancel',
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution',
+  'PUT /v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution',
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction/target-status',
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction',
+  'PUT /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction',
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/exceptions',
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception',
+  'PUT /v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception',
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/reconciliation',
+  'GET /v1/import-center/provider-sync-proposals/:proposalId/conversion-intent',
+  'POST /v1/import-center/provider-sync-proposals/:proposalId/convert-reviewed',
   'POST /v1/import-center/provider-sync-proposals/:proposalId/preview',
   'POST /v1/import-center/provider-sync-proposals/:proposalId/convert',
   'GET /v1/import-center/batches/:batchId',
@@ -1130,7 +1197,7 @@ let match;
 while ((match = routePattern.exec(app))) {
   const method = match[1].toUpperCase();
   const route = match[3];
-  if (!route.includes(':')) continue;
+  if (!route.includes(':') && route!=='/v1/import-center/claimwizard-export-absences') continue;
   const key = `${method} ${route}`;
   const line = app.slice(0, match.index).split('\n').length;
   const explicit = reviewedRoutes[key];
@@ -1174,7 +1241,7 @@ const inventory = {
     return counts;
   }, {}),
   limitations: [
-    'This inventory includes dynamic /v1 route declarations only; it is not a complete route authorization proof.',
+    'This inventory includes dynamic /v1 routes and the ClaimWizard export comparison with generation selectors; it is not a complete route authorization proof.',
     'path-shape-match confirms a matching URL shape appears in central or explicitly registered focused API test source; it does not establish method/assertion linkage or tenant-isolation proof.',
     'requestEvidence=method-and-route-shape confirms the named test contains both method and URL shape; it does not prove the request result or replace staging validation.',
     'other manual-review entries record a reviewed test reference and scope rationale; they do not replace timing or staging validation.',

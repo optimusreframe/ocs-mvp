@@ -11,7 +11,7 @@ import { createPortalDeliveryWorkerRepository } from '../notifications/portal-de
 import { createPortalDeliveryWorker } from '../notifications/portal-delivery-worker.js';
 import { fingerprintPortalContact } from '../notifications/portal-contact-fingerprint.js';
 export const portalPostgresIds = Object.freeze({ agency: '11111111-1111-4111-8111-111111111111', client: '21111111-1111-4111-8111-111111111111', claim: '61111111-1111-4111-8111-111111111111', holder: '22111111-1111-4111-8111-111111111111', actor: '81111111-1111-4111-8111-111111111111', document: 'a1111111-1111-4111-8111-111111111111' });
-export async function createPortalProductionPostgresFixture({ admin, upstream, tlsPort, certificatePath, publicOrigin, documentRoot }) {
+export async function createPortalProductionPostgresFixture({ admin, upstream, tlsPort, certificatePath, publicOrigin, documentRoot, allowClaimQuarantine = false, allowClaimExports = false, useProductionRateLimit = false }) {
   assert.match(upstream.pathname, /^\/ocs_test_\d+_[a-f0-9]{10}$/); assert.ok(process.env.OCS_API_TEST_TEMPLATE_DATABASE_NAME);
   const { agency, client, claim, holder, actor, document } = portalPostgresIds;
   const encryption = { activeKeyId: 't2315-test', keys: new Map([['t2315-test', Buffer.alloc(32, 31)]]) };
@@ -58,9 +58,47 @@ export async function createPortalProductionPostgresFixture({ admin, upstream, t
   const contract = createProductionPortalStepUpDeliveryContract({agencyId:agency,workerCompositionId:compositionId,workerRegistry:registry,databaseResourceId:'db:unit-test'});
   const options = productionAppOptions(preflight,{publicOrigin}); options.config={...options.config,...settings};options.tenantDeployment=tenantDeployment;options.secretBundle={...options.secretBundle,portalDeliveryEncryptionKeyRing:encryption};options.portalStepUpDeliveryContract=contract;
   const logoObjects=new Map();let logoReads=0;const logoKey=new RegExp(`^${agency}/branding/logos/[a-f0-9-]{36}/[a-f0-9]{64}\\.quarantine$`);
-  options.privateStorageAdapter={kind:'synthetic-private-object-store',resourceId:'objects:unit-test',async write({storageKey:key,bytes:value}){assert.match(key,logoKey);assert.equal(logoObjects.has(key),false);assert.ok(Buffer.isBuffer(value));logoObjects.set(key,Buffer.from(value));},async read({storageKey:key}){if(key===storageKey)return Buffer.from(bytes);assert.match(key,logoKey);logoReads++;assert.ok(logoObjects.has(key));return Buffer.from(logoObjects.get(key));},async remove({storageKey:key}){assert.match(key,logoKey);logoObjects.delete(key);}};
+  const quarantineObjects = new Map();
+  const quarantineKey = new RegExp(`^${agency}/[0-9a-f-]{36}/([a-f0-9]{64})\\.quarantine$`);
+  const exportObjects = new Map();
+  const exportKey = new RegExp(`^${agency}/exports/[0-9a-f-]{36}\\.csv$`);
+  options.privateStorageAdapter = {
+    kind:'synthetic-private-object-store', resourceId:'objects:unit-test',
+    async write({storageKey:key,bytes:value}) {
+      const match = allowClaimQuarantine && quarantineKey.exec(key);
+      if (match) {
+        assert.ok(Buffer.isBuffer(value));
+        assert.equal(createHash('sha256').update(value).digest('hex'),match[1]);
+        assert.ok(!quarantineObjects.has(key));
+        quarantineObjects.set(key,Buffer.from(value));
+        return;
+      }
+      if (allowClaimExports && exportKey.test(key)) {
+        assert.ok(Buffer.isBuffer(value));
+        assert.equal(exportObjects.has(key),false);
+        exportObjects.set(key,Buffer.from(value));
+        return;
+      }
+      assert.match(key,logoKey);assert.equal(logoObjects.has(key),false);assert.ok(Buffer.isBuffer(value));logoObjects.set(key,Buffer.from(value));
+    },
+    async read({storageKey:key}) {
+      if (key === storageKey) return Buffer.from(bytes);
+      if (allowClaimExports && exportKey.test(key)) {
+        const stored=exportObjects.get(key);
+        assert.ok(stored,'private synthetic export object exists');
+        return Buffer.from(stored);
+      }
+      if (allowClaimQuarantine && quarantineKey.test(key)) return Buffer.from(quarantineObjects.get(key));
+      assert.match(key,logoKey);logoReads++;assert.ok(logoObjects.has(key));return Buffer.from(logoObjects.get(key));
+    },
+    async remove({storageKey:key}) {
+      if (allowClaimExports && exportKey.test(key)) { exportObjects.delete(key); return; }
+      if (allowClaimQuarantine && quarantineKey.test(key)) { quarantineObjects.delete(key); return; }
+      assert.match(key,logoKey);logoObjects.delete(key);
+    },
+  };
   // One synthetic journey shares loopback IP across multiple Staff sessions and Customer; production default120 and route-specific limits are unchanged.
-  options.globalRateLimitMax=500;
+  if(!useProductionRateLimit)options.globalRateLimitMax=500;
   app=await buildProductionApp(options);await app.ready();
   const connected=await preflight.database.connect();try{assert.equal(connected.connection.stream.encrypted,true);assert.equal(connected.connection.stream.authorized,true);}finally{connected.release();}
   return { app, preflight, worker, bytes, unlinkedClaimId, privateStorageAdapter:options.privateStorageAdapter, get logoReads(){return logoReads;}, get providerCalls(){return providerCalls;},takeCode(){const value=code;code=null;return value;},close };

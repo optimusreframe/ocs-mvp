@@ -15,6 +15,20 @@ export function createStaffWorkflowReader({sdk,capabilities,getContext,onChange=
  function deny(error){clear('denied');emit();if(error?.status===401)void onAuthError(error)}
  function view(){reconcile();return state}
  function allowed(){return !disposed&&!reconcile()&&owner?.own()&&state.authorized}
+ async function reauthorize(own,generation){
+  let snapshot;
+  try{snapshot=await capabilities()}
+  catch(error){
+   if(!current(own,generation))return false;
+   if([401,403].includes(error?.status))deny(error);
+   else{clear('verificationFailed');owner=null;emit()}
+   return false;
+  }
+  if(!current(own,generation))return false;
+  if(snapshot.role!==owner.role||!Array.isArray(snapshot.capabilities)||!snapshot.capabilities.includes('workflows.manage')){deny({status:403});return false}
+  state.caps=[...snapshot.capabilities];
+  return true;
+ }
  async function verify(){if(disposed)return;if(!binding.own()){clear('context');owner=null;emit();return}const candidate=identity();clear('unverified');owner=candidate;state.checking=true;emit();if(!candidate.own()){state.checking=false;emit();return}
   const generation=epoch;try{const snapshot=await capabilities();if(!candidate.own()||epoch!==generation){if(reconcile())emit();return}
    if(snapshot.role!==candidate.role||!Array.isArray(snapshot.capabilities)||!snapshot.capabilities.includes('workflows.manage')){deny({status:403});return}
@@ -27,7 +41,7 @@ export function createStaffWorkflowReader({sdk,capabilities,getContext,onChange=
   const token=tokens[kind]=Symbol(kind),filter=JSON.stringify([state.status,state.q]),loading=kind==='drafts'?'loadingDrafts':'loadingVersions',errorKey=kind+'Error';state[loading]=true;state[errorKey]='';
   if(!append)seen[kind].clear();if(kind==='drafts'){tokens.detail=null;state.detail=null;state.preview=null;state.loadingDetail=false;state.loadingPreview=false;state.detailError=''}emit();
   const active=()=>current(own,generation)&&tokens[kind]===token&&(kind!=='drafts'||JSON.stringify([state.status,state.q])===filter);
-  try{if(!active())return;const page=kind==='drafts'?await sdk.list({status:state.status,q:state.q,cursor}):await sdk.versions({cursor});if(!active())return;
+  try{if(!active())return;const page=kind==='drafts'?await sdk.list({status:state.status,q:state.q,cursor}):await sdk.versions({cursor});if(!active()||!await reauthorize(own,generation)||!active())return;
    const older=prior?.items??[],rows=append?older:[];
    if(page.nextCursor&&(page.nextCursor===cursor||seen[kind].has(page.nextCursor))||append&&page.items.some(v=>rows.some(r=>recordKey(v,kind)===recordKey(r,kind)))||page.items.some(v=>older.some(r=>r.id===v.id&&r.version>v.version&&kind==='drafts')))throw Error('Contradictory workflow page');
    if(cursor)seen[kind].add(cursor);state[kind]={items:[...rows,...page.items],nextCursor:page.nextCursor};
@@ -38,14 +52,14 @@ export function createStaffWorkflowReader({sdk,capabilities,getContext,onChange=
  async function open(record){if(!allowed()||state.loadingDrafts||!state.drafts?.items.includes(record))return;
   const own=owner.own,generation=epoch,page=state.drafts,token=tokens.detail=Symbol('detail');state.detail=null;state.preview=null;state.loadingDetail=true;state.loadingPreview=false;state.detailError='';emit();
   const active=()=>current(own,generation)&&tokens.detail===token&&state.drafts===page;
-  try{if(!active())return;const detail=await sdk.detail(record.id);if(!active())return;if(detail.version!==record.version||detail.status!==record.status)throw Object.assign(Error('Workflow changed'),{status:412});state.detail=detail}
+  try{if(!active())return;const detail=await sdk.detail(record.id);if(!active()||!await reauthorize(own,generation)||!active())return;if(detail.version!==record.version||detail.status!==record.status)throw Object.assign(Error('Workflow changed'),{status:412});state.detail=detail}
   catch(error){if(!active())return;if([401,403].includes(error.status))deny(error);else if(error.status===404){state.drafts={...page,items:page.items.filter(v=>v!==record)};state.loadingDetail=false;state.detailError='missing';emit()}else state.detailError=error.status===412?'changed':'readFailed'}
   finally{if(active()){state.loadingDetail=false;emit()}}
  }
  async function preview(){if(!allowed()||state.loadingDetail||state.loadingPreview||!state.detail)return;
   const own=owner.own,generation=epoch,detail=state.detail,token=tokens.preview=Symbol('preview');state.loadingPreview=true;state.preview=null;state.detailError='';emit();
   const active=()=>current(own,generation)&&tokens.preview===token&&state.detail===detail;
-  try{if(!active())return;const result=await sdk.preview(detail);if(active())state.preview=result}
+  try{if(!active())return;const result=await sdk.preview(detail);if(active()&&await reauthorize(own,generation)&&active())state.preview=result}
   catch(error){if(!active())return;if([401,403].includes(error.status))deny(error);else state.detailError=[404,412].includes(error.status)?'changed':'readFailed'}
   finally{if(active()){state.loadingPreview=false;emit()}}
  }

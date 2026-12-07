@@ -9,6 +9,6 @@ export const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)
 export function fixture(){
  let auth={mode:'workspace-unavailable',selectedAgency:{agencyId,membershipId,role:'agency_admin'}},active=true,caps=capabilities(),batchPage={items:[summary()],nextCursor:null},recordPage={items:[record()],nextCursor:null};const calls=[],hooks={};
  const read=async(path,signal)=>{calls.push(['read',path,signal]);if(hooks.read)return hooks.read(path,signal);return path.includes('reversal-preview')?eligibility():path.includes('batch-summaries')?batchPage:recordPage;};
- const sdk=createStaffImportCenterSdk({read,timeoutMs:100}),client={importCenter:()=>sdk,async readCapabilitiesSnapshot(){calls.push(['caps']);return hooks.caps?hooks.caps():{role:auth.selectedAgency.role,capabilities:[...caps]};}},options={client,getContext:()=>auth,isActive:()=>active};
+ const sdk=createStaffImportCenterSdk({read,restartGeneration:(...args)=>hooks.restartGeneration(...args),timeoutMs:100}),client={importCenter:()=>sdk,async readCapabilitiesSnapshot(){calls.push(['caps']);return hooks.caps?hooks.caps():{role:auth.selectedAgency.role,capabilities:[...caps]};}},options={client,getContext:()=>auth,isActive:()=>active};
  return{client,sdk,calls,hooks,read,options,create:extra=>createStaffImportCenterController({...options,...extra}),setCaps:value=>caps=value,setAuth:value=>auth=value,setActive:value=>active=value,setBatches:value=>batchPage=value,setRecords:value=>recordPage=value,get auth(){return auth;}};
 }

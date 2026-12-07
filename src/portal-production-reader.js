@@ -29,7 +29,15 @@ export function validatePortalClaimPage(body) {
   return body;
 }
 
-export function createPortalProductionReader({ client, origin = globalThis.location?.origin, fetchImpl = globalThis.fetch }) {
+export async function readPortalPageWithFreshScope(reader,cursor,isCurrent){
+  try{return {page:await reader.readClaims(cursor),cursor};}
+  catch(error){
+    if(!isCurrent()||!error.claimScopeUnverified||![403,404,409].includes(error.status))throw error;
+    return {page:await reader.readClaims(null),cursor:null};
+  }
+}
+
+export function createPortalProductionReader({ client, onClaimDenied = () => {}, origin = globalThis.location?.origin, fetchImpl = globalThis.fetch }) {
   if (new URL(origin).protocol !== 'https:') throw invalid();
   let token = 0;
   let controller = null;
@@ -43,14 +51,36 @@ export function createPortalProductionReader({ client, origin = globalThis.locat
     if (response.redirected || response.url && response.url !== url) throw invalid();
     return response;
   }
+  async function verifyLink(claimId,visibilityVersion,isCurrent){
+    if(!isCurrent())return false;
+    try{
+      const response=await request('/v1/portal/claims/'+claimId+'/scope');
+      if(!isCurrent())return false;
+      if(response.status!==200)throw Object.assign(Error('Portal claim unavailable.'),{status:response.status});
+      if(!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??''))throw invalid();
+      const proof=await response.json();if(!isCurrent())return false;
+      if(!exact(proof,['claimId','visibilityVersion'])||proof.claimId!==claimId||!Number.isSafeInteger(proof.visibilityVersion)||proof.visibilityVersion<0)throw invalid();
+      if(proof.visibilityVersion!==visibilityVersion)throw Object.assign(Error('Portal visibility changed.'),{status:409});
+      return true;
+    }catch(error){
+      if(!isCurrent())return false;
+      if ([403, 404].includes(error.status)) onClaimDenied(claimId);
+      throw Object.assign(error,{claimScopeUnverified:true});
+    }
+  }
+  function currentClaim(scope){return portalSessionReadScopeIsCurrent(scope,identity())&&page?.items.some(item=>item.id===scope.claimId)===true;}
   return Object.freeze({
     invalidate,
+    verifyClaimScope(scope){
+      if(!currentClaim(scope))return Promise.resolve(false);
+      return verifyLink(scope.claimId,scope.visibility.version,()=>currentClaim(scope));
+    },
     captureClaimScope(claimId) {
       if (!portalSessionReadScopeIsCurrent(pageScope, identity()) || !page?.items.some(item => item.id === claimId)) return null;
       return Object.freeze({ ...pageScope, claimId, visibility: Object.freeze({ ...page.visibility }) });
     },
     claimScopeIsCurrent(scope) {
-      return portalSessionReadScopeIsCurrent(scope, identity()) && page?.items.some(item => item.id === scope.claimId) === true;
+      return currentClaim(scope);
     },
     async readClaims(cursor = null) {
       if (cursor !== null && (!text(cursor, 500) || !cursor.length)) throw invalid();
@@ -63,6 +93,14 @@ export function createPortalProductionReader({ client, origin = globalThis.locat
       if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) throw invalid();
       const body = validatePortalClaimPage(await response.json());
       if (!portalSessionReadScopeIsCurrent(scope, identity())) return null;
+      // A list may reach the browser after a relationship was revoked. A cursor
+      // is never evidence of membership or non-membership in an individual claim.
+      const active=()=>portalSessionReadScopeIsCurrent(scope,identity());
+      for(let i=0;i<body.items.length;i+=4){
+        const verified=await Promise.all(body.items.slice(i,i+4).map(row=>verifyLink(row.id,body.visibility.version,active)));
+        if(!active()||verified.some(value=>!value))return null;
+      }
+      if (!portalSessionReadScopeIsCurrent(scope, identity())) return null;
       page = body;
       pageScope = scope;
       return body;
@@ -73,10 +111,14 @@ export function createPortalProductionReader({ client, origin = globalThis.locat
       const scope = pageScope;
       if (!doc || !portalSessionReadScopeIsCurrent(scope, identity())) throw invalid();
       const isCurrent = () => portalSessionReadScopeIsCurrent(scope, identity()) && page?.items.includes(claim);
+      const revoke=failure=>{if(isCurrent()){invalidate();redact(failure);}};
+      const check=()=>verifyLink(claim.id,page?.visibility.version,isCurrent);
+      try{if(!await check())return {status:'stale'};}
+      catch(error){revoke(error);if([401,403,404,409].includes(error.status))return {status:'denied'};throw error;}
       const response = await request(`/v1/portal/claims/${claim.id}/documents/${doc.id}/content`);
       return completePortalDocumentDownload(response, {
         fileName: doc.fileName.replace(/[\\/\u0000-\u001f\u007f]/g, '_') || 'document',
-        isCurrent, download, redact: failure => { invalidate(); redact(failure); },
+        isCurrent, authorize:check, download, redact:revoke,
       });
     },
   });

@@ -1,12 +1,12 @@
 {
   "source": "server/app.js",
-  "scope": "agency business API routes; direct route-level requirePermission guards",
+  "scope": "agency business API routes; direct and verified delegated route capability guards",
   "configurableRoles": [
     "adjuster",
     "assistant",
     "accounting"
   ],
-  "routeCount": 504,
+  "routeCount": 526,
   "conditionalRoutes": [
     {
       "method": "delete",
@@ -360,6 +360,15 @@
     },
     {
       "method": "get",
+      "path": "/v1/claims/:claimId/documents/:documentId/content-upload-intent",
+      "condition": "Current document and historical artifact permissions, same claim, agency, actor and membership as the first upload",
+      "baselineAccess": "claims.read AND documents.read",
+      "apiTests": [
+        "first upload receipt after a lost HTTP 201 and purged snapshot identifies the exact original after replacement"
+      ]
+    },
+    {
+      "method": "get",
       "path": "/v1/claims/:claimId/documents/:documentId/version-creation-intent",
       "condition": "current documents.read and visible Claim/Client/Document plus immutable snapshot classification/Mortgage; owned durable version nonce; unknown is not proof of no historical commit",
       "baselineAccess": "documents.read without documents.write, claims.read or clients.read",
@@ -523,6 +532,15 @@
       "baselineAccess": "clients.read AND clients.write",
       "apiTests": [
         "assistant can read and update clients it creates while remaining isolated from unassigned agency clients"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/claimwizard-export-absences",
+      "condition": "Active staff membership and current Mortgage visibility for the active agency. Both terminal manifests and the current head are verified on each page.",
+      "baselineAccess": "agency.access.manage AND claims.read AND clients.read AND Mortgage visibility",
+      "apiTests": [
+        "worker commits the terminal receipt and cursor together and a fresh reader recovers both generations"
       ]
     },
     {
@@ -1073,6 +1091,15 @@
       "baselineAccess": "claims.read AND documents.read AND documents.review_extraction AND claims.write",
       "apiTests": [
         "claim document extraction is tenant-scoped, versioned, independently reviewed, and never auto-applies candidates"
+      ]
+    },
+    {
+      "method": "post",
+      "path": "/v1/claims/:claimId/documents/:documentId/content-upload-intent/cancel",
+      "condition": "Current document read and write permissions, the original membership and nonce lock; a prior admitted upload retains its original artifact",
+      "baselineAccess": "claims.read AND documents.read AND documents.write",
+      "apiTests": [
+        "a reviewed future fence blocks the late original POST while leaving a fresh nonce free to upload"
       ]
     },
     {
@@ -2633,6 +2660,14 @@
     },
     {
       "method": "get",
+      "path": "/v1/claims/:claimId/documents/:documentId/content-upload-intent",
+      "capabilities": [
+        "claims.read",
+        "documents.read"
+      ]
+    },
+    {
+      "method": "get",
       "path": "/v1/claims/:claimId/documents/:documentId/version-creation-intent",
       "capabilities": [
         "documents.read"
@@ -3124,6 +3159,31 @@
     },
     {
       "method": "get",
+      "path": "/v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind",
+      "capabilities": [
+        "finance.reconcile"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/batch-creation-intent",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/batch-summaries",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
       "path": "/v1/import-center/batches",
       "capabilities": [
         "agency.access.manage"
@@ -3147,7 +3207,97 @@
     },
     {
       "method": "get",
+      "path": "/v1/import-center/claimwizard-export-absences",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/lineage",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposal-summaries",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
       "path": "/v1/import-center/provider-sync-proposals",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/conversion-intent",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/exceptions",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/reconciliation",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "clients.read"
+      ]
+    },
+    {
+      "method": "get",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction/target-status",
       "capabilities": [
         "agency.access.manage",
         "claims.read",
@@ -4717,6 +4867,15 @@
     },
     {
       "method": "post",
+      "path": "/v1/claims/:claimId/documents/:documentId/content-upload-intent/cancel",
+      "capabilities": [
+        "claims.read",
+        "documents.read",
+        "documents.write"
+      ]
+    },
+    {
+      "method": "post",
       "path": "/v1/claims/:claimId/documents/:documentId/extraction-drafts",
       "capabilities": [
         "claims.read",
@@ -5066,6 +5225,22 @@
     },
     {
       "method": "post",
+      "path": "/v1/finance/source-rows/:sourceRowId/annotation-write-intents/:kind/cancel",
+      "capabilities": [
+        "finance.reconcile"
+      ]
+    },
+    {
+      "method": "post",
+      "path": "/v1/import-center/batch-creation-intent/cancel",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.write",
+        "clients.write"
+      ]
+    },
+    {
+      "method": "post",
       "path": "/v1/import-center/batches",
       "capabilities": [
         "agency.access.manage",
@@ -5123,10 +5298,32 @@
     },
     {
       "method": "post",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/conversion-intent/cancel",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "claims.write",
+        "clients.read",
+        "clients.write"
+      ]
+    },
+    {
+      "method": "post",
       "path": "/v1/import-center/provider-sync-proposals/:proposalId/convert",
       "capabilities": [
         "agency.access.manage",
         "claims.write",
+        "clients.write"
+      ]
+    },
+    {
+      "method": "post",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/convert-reviewed",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "claims.write",
+        "clients.read",
         "clients.write"
       ]
     },
@@ -5450,6 +5647,39 @@
       "path": "/v1/finance/source-rows/:sourceRowId/annotation",
       "capabilities": [
         "finance.reconcile"
+      ]
+    },
+    {
+      "method": "put",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/reconciliation/rows/:rowNumber/resolution",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "claims.write",
+        "clients.read",
+        "clients.write"
+      ]
+    },
+    {
+      "method": "put",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "claims.write",
+        "clients.read",
+        "clients.write"
+      ]
+    },
+    {
+      "method": "put",
+      "path": "/v1/import-center/provider-sync-proposals/:proposalId/rows/:rowNumber/exception/correction",
+      "capabilities": [
+        "agency.access.manage",
+        "claims.read",
+        "claims.write",
+        "clients.read",
+        "clients.write"
       ]
     },
     {

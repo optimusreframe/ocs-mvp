@@ -1,10 +1,11 @@
 import {validateStaffTaskRecord,projectStaffTaskRecord} from './staff-claims-workspace.js';
 import {projectTaskReadRecord,taskReadReferenceFollows} from './task-read-reference.js';
 const invalid=()=>Error('La página o referencia de tareas cambió. Relee las tareas.');
-export function projectClaimTaskReadRecord(task,claimId){
-  if(!validateStaffTaskRecord(task,claimId)||task.claimId!==claimId||task.clientId!==null)throw invalid();
+export function projectBoundTaskReadRecord(task,claimId,clientId){
+  if(!validateStaffTaskRecord(task,{claimId,clientId})||task.claimId!==claimId||task.clientId!==clientId)throw invalid();
   return projectTaskReadRecord(task,projectStaffTaskRecord);
 }
+export function projectClaimTaskReadRecord(task,claimId){return projectBoundTaskReadRecord(task,claimId,null);}
 export function projectClaimTaskReadPage(page,{claimId,status='',known=[],append=false}={}){
   if(!page||!Array.isArray(page.items)||page.items.length>25||new Set(page.items.map(task=>task?.id)).size!==page.items.length||!(page.nextCursor===null||typeof page.nextCursor==='string'&&page.nextCursor.trim()&&page.nextCursor.length<=500))throw invalid();
   const incoming=page.items.map(task=>projectClaimTaskReadRecord(task,claimId));

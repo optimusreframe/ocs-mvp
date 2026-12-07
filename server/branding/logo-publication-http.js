@@ -26,5 +26,5 @@ export function agencyLogoPublicationHttpError(error,fail){
   LOGO_PUBLICATION_QUOTA_AGENCY:[409,'The agency command admission limit was reached; preserve the intent.'],
   LOGO_PUBLICATION_OUTCOME_UNCERTAIN:[503,'The transaction result is uncertain. Check this exact command outcome before deciding a replay.'],
  };
- const[status,detail]=mapping[error.code]??[503,'The logo publication operation could not be completed.'];throw fail(status,detail);
+ const[status,detail]=Object.hasOwn(mapping,error.code)?mapping[error.code]:[503,'The logo publication operation could not be completed.'];throw fail(status,detail);
 }

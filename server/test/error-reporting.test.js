@@ -291,6 +291,15 @@ test('nonliteral error messages stay within reviewed forwarding helpers and fixe
     // token, never an error message. Keep the four reviewed sites bounded.
     // Asset-history fail(status,parent) creates a fixed literal message.
     // The three booleans classify parent denial and never become message text.
+    // Logo HTTP detail comes from a literal status/message map; unknown codes use a fixed fallback.
+    'server/branding/logo-http.js':['detail'],
+    'server/branding/logo-publication-http.js':['detail'],
+    // The correction remaps 404 and forwards only reconciliation's reviewed fixed errors.
+    'server/imports/provider-exception-correction.js':['message'],
+    // Manual intake's fail(error,ticket) compares the generation before rendering fixed localized text.
+    'src/staff-entry-manual-claim.js':Array(5).fill('ticket'),
+    // The request reducer uses t as the view generation, never as error text.
+    'src/mitigation-request-create-controller.js':Array(8).fill('t'),
     'src/staff-client-asset-history.js':['true','true','true'],
     'src/staff-support-controller.js':['t','t','t','t'],
     // Updater fail(e,n) uses n only as an epoch token, never text.
@@ -302,6 +311,27 @@ test('nonliteral error messages stay within reviewed forwarding helpers and fixe
     if(args.length)observed[path.relative(workspaceRoot,file)]=args;
   }
   assert.deepEqual(observed,reviewed,'nonliteral error messages need a reviewed safe source and bounded callsite');
+  const reconciliation=readFileSync(path.join(workspaceRoot,'server/imports/provider-proposal-reconciliation.js'),'utf8');
+  assert.deepEqual(callArgumentLists(reconciliation,/\bfail\s*\(/g),[
+    ['404',"'The linked provider conversion was not found.'"],
+    ['409',"'The linked provider conversion is inconsistent.'"],
+    ['403',"'Mortgage visibility is required for this reconciliation.'"],
+  ],'the reconciliation callback may receive only these fixed statuses and messages');
+  const {agencyLogoHttpError}=await import('../branding/logo-http.js');
+  const {AgencyLogoAssetError}=await import('../branding/logo-assets.js');
+  const {agencyLogoPublicationHttpError}=await import('../branding/logo-publication-http.js');
+  const {AgencyLogoPublicationError}=await import('../branding/logo-publication.js');
+  for(const [map,Failure,detail] of [
+    [agencyLogoHttpError,AgencyLogoAssetError,'The logo operation could not be completed.'],
+    [agencyLogoPublicationHttpError,AgencyLogoPublicationError,'The logo publication operation could not be completed.']
+  ]) {
+    for(const code of ['PRIVATE synthetic failure','constructor']) {
+      const original=new Failure(code);
+      Object.defineProperty(original,'message',{get(){throw Error('Raw private error text accessed');}});
+      assert.throws(()=>map(original,(status,text)=>Object.assign(Error(text),{status})),
+        value=>value.status===503 && value.message===detail);
+    }
+  }
   const historySource=readFileSync(path.join(workspaceRoot,'src/staff-client-asset-history.js'),'utf8');
   assert.ok(historySource.includes("const fail=(status,parent=false)=>Object.assign(Error('Current asset history access could not be verified.'),{status,clientParentDenied:parent});"),'reviewed parent-denial helper must retain its literal message and bounded boolean metadata');
   const {createStaffSupportController}=await import('../../src/staff-support-controller.js');

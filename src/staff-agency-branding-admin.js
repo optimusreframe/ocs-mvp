@@ -34,12 +34,47 @@ function payloadFromForm(values) {
     contactPhone: values.contactPhone.trim() || null, city: values.city.trim() || null, website: website || null,
     licensedStates: states.length ? states : null, brandColor: values.brandColor || null };
 }
-function sameProfile(a, b) { return PROFILE_FIELDS.every((field) => JSON.stringify(a?.[field] ?? null) === JSON.stringify(b?.[field] ?? null)); }
+function sameProfile(a, b, fields = PROFILE_FIELDS) { return fields.every((field) => JSON.stringify(a?.[field] ?? null) === JSON.stringify(b?.[field] ?? null)); }
+function payloadForFields(values, fields) {
+  if (fields.length === PROFILE_FIELDS.length && PROFILE_FIELDS.every((field, index) => fields[index] === field)) return payloadFromForm(values);
+  const payload = {};
+  if (fields.includes('displayName')) {
+    const value = values.displayName;
+    if (typeof value !== 'string' || !value.trim() || value.length > 120 || /[\u0000-\u001f\u007f]/.test(value)) throw TypeError('Escribe un nombre visible de 1 a 120 caracteres, sin controles.');
+    payload.displayName = value.trim();
+  }
+  if (fields.includes('brandColor')) {
+    const value = values.brandColor;
+    if (value && !/^#[0-9A-Fa-f]{6}$/.test(value)) throw TypeError('El color debe usar el formato hexadecimal #RRGGBB.');
+    payload.brandColor = value || null;
+  }
+  for (const field of ['legalName', 'contactEmail', 'contactPhone', 'city']) {
+    if (fields.includes(field)) payload[field] = values[field].trim() || null;
+  }
+  if (fields.includes('website')) {
+    let website = values.website.trim();
+    if (website) {
+      let url;
+      try { url = new URL(website); } catch { throw TypeError('Escribe una URL pública válida.'); }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw TypeError('Usa una URL HTTP o HTTPS pública, sin usuario ni contraseña.');
+      website = url.href;
+    }
+    payload.website = website || null;
+  }
+  if (fields.includes('licensedStates')) {
+    const states = values.licensedStates.split(',').map((state) => state.trim().toUpperCase()).filter(Boolean);
+    if (states.some((state) => !/^[A-Z]{2}$/.test(state)) || new Set(states).size !== states.length || states.length > 25) throw TypeError('Escribe códigos de estado únicos de dos letras, separados por comas.');
+    payload.licensedStates = states.length ? states : null;
+  }
+  return payload;
+}
 
-export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = () => true, onAuthError = () => {}, onRead = () => true, onDenied = () => {}, onSaved = async () => true } = {}) {
+export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = () => true, onAuthError = () => {}, onRead = () => true, onDenied = () => {}, onSaved = async () => true, editableFields = PROFILE_FIELDS, includeLogo = true } = {}) {
   if (!client || typeof client.readAgencyProfile !== 'function' || typeof client.updateAgencyProfile !== 'function' || typeof client.readCapabilitiesSnapshot !== 'function' || typeof getContext !== 'function') {
     throw new TypeError('The authenticated agency profile client and owner context are required.');
   }
+  if (!Array.isArray(editableFields) || editableFields.length < 1 || editableFields.some(field => !PROFILE_FIELDS.includes(field)) || new Set(editableFields).size !== editableFields.length || !editableFields.includes('displayName')) throw new TypeError('A valid set of agency profile fields including displayName is required.');
+  const fields = Object.freeze([...editableFields]);
   const initial = getContext(), agency = initial?.selectedAgency;
   const owner = { agencyId: agency?.agencyId, membershipId: agency?.membershipId, role: agency?.role };
   const state = { container: null, profile: null, values: null, conflictDraft: null, loading: false, saving: false, loaded: false, readBlocked: false, error: '', message: '', request: 0, renderVersion: 0 };
@@ -81,11 +116,11 @@ export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = 
   }
   function dirty() {
     if (!state.profile || !state.values) return false;
-    try { return !sameProfile(payloadFromForm(state.values), {displayName:state.profile.displayName,...state.profile.companyProfile}); } catch { return true; }
+    try { return !sameProfile(payloadForFields(state.values, fields), {displayName:state.profile.displayName,...state.profile.companyProfile}, fields); } catch { return true; }
   }
   function logoBlocked(){return Boolean(logo?.blocked());}
   function mountLogo(root){
-    if(typeof client.readAgencyLogoContext!=='function'||typeof client.agencyLogo!=='function')return;
+    if(!includeLogo||typeof client.readAgencyLogoContext!=='function'||typeof client.agencyLogo!=='function')return;
     if(!logo){logo=createStaffAgencyLogoAdmin({client,agencyId:owner.agencyId,membershipId:owner.membershipId,current:currentOwner,canWrite:()=>!state.loading&&!state.saving&&!profileBlocked(),onStateChange:()=>{logoView?.update();syncActions();},onDenied:redact,onVersion:version=>{if(state.profile&&version>state.profile.settingsVersion){state.profileStale=true;syncActions();}}});logoView=createStaffAgencyLogoView({controller:logo});}
     logoView.mount(root);
   }
@@ -108,6 +143,8 @@ export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = 
       const result = await client.readAgencyProfile();
       if (!current(request)) return;
       if (result.id !== owner.agencyId) throw Object.assign(new Error('El perfil no corresponde a la agencia activa.'), { status: 403 });
+      if (!await authority(request)) return;
+      if (!current(request)) return;
       if (await onRead(result, () => current(request)) === false) throw new Error('No se pudo cargar el perfil de la agencia.');
       if (!current(request)) return;
       const restoringConflict = Boolean(state.conflictDraft);
@@ -124,7 +161,7 @@ export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = 
     event.preventDefault();
     if (!currentOwner() || !state.profile || state.loading || state.saving || state.profileStale || logoBlocked() || profileBlocked() || !dirty()) return;
     let payload;
-    try { payload = payloadFromForm(state.values); }
+    try { payload = payloadForFields(state.values, fields); }
     catch (error) { state.error = error.message; render(); return; }
     const request = ++state.request;
     state.saving = true; state.error = ''; state.message = ''; render();
@@ -173,6 +210,7 @@ export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = 
     container.replaceChildren();
     
     const root = el('section', 'staff-agency-branding');
+    root.dataset.staffAgencyBrandingPanel = '';
     root.append(el('p', 'staff-agency-branding-note', 'El nombre visible y el color se usan en el Portal público. Los datos de contacto permanecen internos. Los cambios se auditan; no conectan correo, dominio, pagos ni servicios externos.'));
     if (state.message) { const note = el('p', 'staff-agency-branding-message', state.message); note.setAttribute('role', 'status'); root.append(note); }
     if (state.error) { const note = el('p', 'staff-agency-branding-error', state.error); note.setAttribute('role', 'alert'); root.append(note); }
@@ -180,9 +218,9 @@ export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = 
     if (!state.profile || !state.values) { const retry = el('button', 'btn', 'Reintentar'); retry.type = 'button'; retry.addEventListener('click', () => void load()); root.append(retry); container.append(root); return; }
     root.append(el('p', 'staff-agency-branding-note', `${state.profile.displayName} · configuración versión ${state.profile.settingsVersion}`));
     recoveryControls(root);
-    const form = document.createElement('form'); form.className = 'staff-agency-branding';
+    const form = document.createElement('form'); form.className = 'staff-agency-branding'; form.dataset.staffAgencyBrandingForm = '';
     const grid = el('div', 'staff-agency-branding-grid');
-    for (const field of ['displayName', 'legalName', 'contactEmail', 'contactPhone', 'city', 'website', 'licensedStates']) {
+    for (const field of fields.filter(field => field !== 'brandColor')) {
       const label = el('label', 'staff-agency-branding-field', FIELD_LABELS[field]); const input = document.createElement('input');
       input.name = field; input.value = state.values[field]; input.maxLength = (field === 'displayName'||field === 'legalName') ? 120 : field === 'contactEmail' ? 254 : field === 'contactPhone' ? 32 : field === 'city' ? 100 : field === 'website' ? 2048 : 74;
       input.type = field === 'contactEmail' ? 'email' : field === 'contactPhone' ? 'tel' : field === 'website' ? 'url' : 'text';
@@ -194,14 +232,17 @@ export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = 
       input.addEventListener('input', () => { if (!editable()) return; state.values[field] = input.value; syncActions(); });
       label.append(input); grid.append(label);
     }
-    const colorLabel = el('label', 'staff-agency-branding-field', FIELD_LABELS.brandColor); const colorRow = el('span', 'staff-agency-branding-color');
-    const swatch = el('span', 'staff-agency-branding-preview'); swatch.dataset.agencyProfilePreview = '';
-    const color = document.createElement('input'); color.type = 'color'; color.value = state.values.brandColor || '#1d1d1f'; color.setAttribute('aria-label', 'Elegir color de marca'); color.disabled = state.saving;
-    const hex = document.createElement('input'); hex.type = 'text'; hex.value = state.values.brandColor; hex.maxLength = 7; hex.placeholder = '#2857C5'; hex.setAttribute('aria-label', 'Color hexadecimal de marca'); hex.disabled = state.saving;
-    const clear = el('button', 'btn', 'Quitar color'); clear.type = 'button'; clear.disabled = state.saving || profileBlocked(); clear.addEventListener('click', () => { if (!editable()) return; state.values.brandColor = ''; hex.value = ''; color.value = '#1d1d1f'; applyAgencyBrandingPreview('#1d1d1f'); syncActions(); });
-    color.addEventListener('input', () => { if (!editable()) return; state.values.brandColor = color.value.toUpperCase(); hex.value = state.values.brandColor; applyAgencyBrandingPreview(color.value); syncActions(); });
-    hex.addEventListener('input', () => { if (!editable()) return; state.values.brandColor = hex.value; if (/^#[0-9A-Fa-f]{6}$/.test(hex.value)) { color.value = hex.value; applyAgencyBrandingPreview(hex.value); } syncActions(); });
-    colorRow.append(swatch, color, hex, clear); colorLabel.append(colorRow); grid.append(colorLabel); form.append(grid);
+    if (fields.includes('brandColor')) {
+      const colorLabel = el('label', 'staff-agency-branding-field', FIELD_LABELS.brandColor); const colorRow = el('span', 'staff-agency-branding-color');
+      const swatch = el('span', 'staff-agency-branding-preview'); swatch.dataset.agencyProfilePreview = '';
+      const color = document.createElement('input'); color.type = 'color'; color.value = state.values.brandColor || '#1d1d1f'; color.setAttribute('aria-label', 'Elegir color de marca'); color.disabled = state.saving;
+      const hex = document.createElement('input'); hex.type = 'text'; hex.value = state.values.brandColor; hex.maxLength = 7; hex.placeholder = '#2857C5'; hex.setAttribute('aria-label', 'Color hexadecimal de marca'); hex.disabled = state.saving;
+      const clear = el('button', 'btn', 'Quitar color'); clear.type = 'button'; clear.disabled = state.saving || profileBlocked(); clear.addEventListener('click', () => { if (!editable()) return; state.values.brandColor = ''; hex.value = ''; color.value = '#1d1d1f'; applyAgencyBrandingPreview('#1d1d1f'); syncActions(); });
+      color.addEventListener('input', () => { if (!editable()) return; state.values.brandColor = color.value.toUpperCase(); hex.value = state.values.brandColor; applyAgencyBrandingPreview(color.value); syncActions(); });
+      hex.addEventListener('input', () => { if (!editable()) return; state.values.brandColor = hex.value; if (/^#[0-9A-Fa-f]{6}$/.test(hex.value)) { color.value = hex.value; applyAgencyBrandingPreview(hex.value); } syncActions(); });
+      colorRow.append(swatch, color, hex, clear); colorLabel.append(colorRow); grid.append(colorLabel);
+    }
+    form.append(grid);
     const preview = el('div', 'staff-agency-branding-preview-card'); const previewSwatch = el('span', 'staff-agency-branding-swatch'); previewSwatch.dataset.agencyProfilePreview = ''; const namePreview=el('span');namePreview.dataset.agencyProfileNamePreview='';preview.append(previewSwatch,namePreview); form.append(preview);
     applyAgencyBrandingPreview(state.values.brandColor);
     const actions = el('div', 'staff-agency-branding-actions');
@@ -210,7 +251,7 @@ export function createStaffAgencyBrandingAdmin({ client, getContext, isActive = 
     const reset = el('button', 'btn', 'Descartar cambios'); reset.type = 'button'; reset.dataset.agencyProfileDiscard = ''; reset.disabled = state.saving || !dirty(); reset.addEventListener('click', () => { if (!editable()||profileBlocked()) return; state.values = formValues(state.profile.companyProfile,state.profile.displayName); state.error = ''; render(); }); actions.append(reset); form.append(actions);
     form.addEventListener('submit', event => { if (!editable()) { event.preventDefault(); return; } return save(event); }); form.querySelectorAll('input').forEach((input) => input.disabled = state.saving || profileBlocked());
     const resetButton = form.querySelector('button[type=button]'); if (resetButton) resetButton.disabled = state.saving || profileBlocked() || !dirty();
-    const stale=el('p','staff-agency-branding-note','La configuración cambió. Actualiza el perfil antes de guardar; se conservará tu borrador.');bind(stale,{es:'La configuración cambió. Actualiza el perfil antes de guardar; se conservará tu borrador.',en:'Configuration changed. Refresh the profile before saving; your draft will be preserved.'},document);stale.dataset.agencyProfileStale='';stale.hidden=!state.profileStale;root.append(stale,form); container.append(root);mountLogo(root);syncActions();
+    const stale=el('p','staff-agency-branding-note','La configuración cambió. Actualiza el perfil antes de guardar; se conservará tu borrador.');bind(stale,{es:'La configuración cambió. Actualiza el perfil antes de guardar; se conservará tu borrador.',en:'Configuration changed. Refresh the profile before saving; your draft will be preserved.'},document);stale.dataset.agencyProfileStale='';stale.hidden=!state.profileStale;root.append(stale,form); container.append(root);if(includeLogo)mountLogo(root);syncActions();
   }
   return Object.freeze({ mount(container) { if (!currentOwner()) return; if (!(container instanceof Element)) throw new TypeError('An agency branding host element is required.'); if (state.container && state.container !== container) state.container.replaceChildren(); state.container = container; render(); if (!state.loaded && !state.loading && !state.readBlocked) void load(); }, reload() { return load(); }, dispose });
 }
